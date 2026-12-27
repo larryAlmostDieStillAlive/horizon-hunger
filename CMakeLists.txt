@@ -32,8 +32,18 @@ add_library(hunger_core STATIC
     src/core/save_registry.cpp)
 target_include_directories(hunger_core PUBLIC src)
 
+add_library(hunger_game STATIC
+    src/game/log.cpp
+    src/game/memory.cpp
+    src/game/save_monitor.cpp)
+target_link_libraries(hunger_game PUBLIC hunger_core minhook_static shell32 ole32)
+
 add_executable(hunger_tests tests/core_tests.cpp)
 target_link_libraries(hunger_tests PRIVATE hunger_core)
 
+add_executable(save_monitor_tests tests/save_monitor_tests.cpp)
+target_link_libraries(save_monitor_tests PRIVATE hunger_game)
+
 enable_testing()
 add_test(NAME hunger_tests COMMAND hunger_tests)
+add_test(NAME save_monitor_tests COMMAND save_monitor_tests)
