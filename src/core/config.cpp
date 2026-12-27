@@ -1,0 +1,405 @@
+#include "core/config.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+namespace hunger {
+namespace {
+
+std::wstring Trim(const std::wstring& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && std::iswspace(s[b])) ++b;
+    while (e > b && std::iswspace(s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+std::wstring Lower(std::wstring s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return (wchar_t)std::towlower(c); });
+    return s;
+}
+
+bool ParseHexNumber(std::wstring s, int64_t* out) {
+    s = Trim(s);
+    bool neg = false;
+    if (!s.empty() && (s[0] == L'-' || s[0] == L'+')) {
+        neg = s[0] == L'-';
+        s = Trim(s.substr(1));
+    }
+    if (s.size() > 2 && s[0] == L'0' && (s[1] == L'x' || s[1] == L'X')) s = s.substr(2);
+    if (s.empty() || s.size() > 16) return false;
+    uint64_t v = 0;
+    for (wchar_t c : s) {
+        int d;
+        if (c >= L'0' && c <= L'9') d = c - L'0';
+        else if (c >= L'a' && c <= L'f') d = c - L'a' + 10;
+        else if (c >= L'A' && c <= L'F') d = c - L'A' + 10;
+        else return false;
+        v = (v << 4) | (uint64_t)d;
+    }
+    *out = neg ? -(int64_t)v : (int64_t)v;
+    return true;
+}
+
+bool ParseDouble(const std::wstring& s, double* out) {
+    std::wstring t = Trim(s);
+    if (t.empty()) return false;
+    wchar_t* end = nullptr;
+    double v = wcstod(t.c_str(), &end);
+    if (end == t.c_str() || *end != 0) return false;
+    *out = v;
+    return true;
+}
+
+bool ParseInt(const std::wstring& s, int* out) {
+    double d;
+    if (!ParseDouble(s, &d) || d != (double)(int)d) return false;
+    *out = (int)d;
+    return true;
+}
+
+bool ParseBool(const std::wstring& s, bool* out) {
+    std::wstring t = Lower(Trim(s));
+    if (t == L"1" || t == L"true" || t == L"yes" || t == L"on") { *out = true; return true; }
+    if (t == L"0" || t == L"false" || t == L"no" || t == L"off") { *out = false; return true; }
+    return false;
+}
+
+using Section = std::map<std::wstring, std::wstring>;  // lower-case key -> raw value
+
+std::map<std::wstring, Section> ParseIni(const std::wstring& text) {
+    std::map<std::wstring, Section> sections;
+    std::wstring current;
+    std::wistringstream in(text);
+    std::wstring line;
+    while (std::getline(in, line)) {
+        std::wstring t = Trim(line);
+        if (t.empty() || t[0] == L';' || t[0] == L'#') continue;
+        if (t.front() == L'[' && t.back() == L']') {
+            current = Lower(Trim(t.substr(1, t.size() - 2)));
+            sections[current];
+            continue;
+        }
+        size_t eq = t.find(L'=');
+        if (eq == std::wstring::npos) continue;
+        std::wstring key = Lower(Trim(t.substr(0, eq)));
+        std::wstring value = Trim(t.substr(eq + 1));
+        // Inline comments: " ; comment" (a ';' preceded by whitespace).
+        for (size_t i = 1; i < value.size(); ++i) {
+            if ((value[i] == L';' || value[i] == L'#') && std::iswspace(value[i - 1])) {
+                value = Trim(value.substr(0, i));
+                break;
+            }
+        }
+        sections[current][key] = value;
+    }
+    return sections;
+}
+
+class Reader {
+public:
+    Reader(const std::map<std::wstring, Section>& ini, std::vector<std::wstring>* warnings)
+        : ini_(ini), warnings_(warnings) {}
+
+    const std::wstring* Raw(const wchar_t* section, const wchar_t* key) {
+        auto s = ini_.find(section);
+        if (s == ini_.end()) return nullptr;
+        auto k = s->second.find(key);
+        if (k == s->second.end()) return nullptr;
+        return &k->second;
+    }
+
+    template <typename T, typename F>
+    void Get(const wchar_t* section, const wchar_t* key, T* target, F parse) {
+        const std::wstring* raw = Raw(section, key);
+        if (!raw) return;
+        T value{};
+        if (parse(*raw, &value)) *target = value;
+        else Warn(std::wstring(L"[") + section + L"] " + key + L": invalid value '" + *raw + L"'");
+    }
+
+    void Number(const wchar_t* s, const wchar_t* k, double* t) { Get(s, k, t, ParseDouble); }
+    void Integer(const wchar_t* s, const wchar_t* k, int* t) { Get(s, k, t, ParseInt); }
+    void Boolean(const wchar_t* s, const wchar_t* k, bool* t) { Get(s, k, t, ParseBool); }
+    void Key(const wchar_t* s, const wchar_t* k, int* t) { Get(s, k, t, ParseKey); }
+    void Color(const wchar_t* s, const wchar_t* k, Rgba* t) { Get(s, k, t, ParseColor); }
+    void Type(const wchar_t* s, const wchar_t* k, ValueType* t) { Get(s, k, t, ParseValueType); }
+    void Text(const wchar_t* s, const wchar_t* k, std::wstring* t) {
+        if (const std::wstring* raw = Raw(s, k)) *t = Unquote(*raw);
+    }
+    void Pointer(const wchar_t* s, const wchar_t* k, PointerChain* t) {
+        const std::wstring* raw = Raw(s, k);
+        if (!raw || raw->empty()) return;
+        PointerChain chain;
+        if (ParsePointerChain(*raw, &chain)) *t = chain;
+        else Warn(std::wstring(L"[") + s + L"] " + k + L": invalid pointer '" + *raw + L"'");
+    }
+
+    void Warn(const std::wstring& w) {
+        if (warnings_) warnings_->push_back(w);
+    }
+
+private:
+    static std::wstring Unquote(const std::wstring& v) {
+        if (v.size() >= 2 && v.front() == L'"' && v.back() == L'"') return v.substr(1, v.size() - 2);
+        return v;
+    }
+
+    const std::map<std::wstring, Section>& ini_;
+    std::vector<std::wstring>* warnings_;
+};
+
+void ReadTier(Reader& r, const wchar_t* prefix, TierConfig* tier) {
+    std::wstring p(prefix);
+    r.Number(L"debuffs", (p + L"threshold").c_str(), &tier->threshold);
+    r.Number(L"debuffs", (p + L"maxhealth").c_str(), &tier->maxHealthFraction);
+    r.Number(L"debuffs", (p + L"healthdrainperminute").c_str(), &tier->drainPerMinute);
+    r.Boolean(L"debuffs", (p + L"vignette").c_str(), &tier->vignette);
+    tier->maxHealthFraction = std::clamp(tier->maxHealthFraction, 0.05, 1.0);
+    tier->drainPerMinute = std::max(0.0, tier->drainPerMinute);
+}
+
+}  // namespace
+
+bool ParsePointerChain(const std::wstring& text, PointerChain* out) {
+    // Accepted: "Game.exe+812ABC0 -> 10 -> 88", "Game.exe+0x812ABC0, 0x10, 0x88",
+    // or an absolute address "7FF61234ABCD". All numbers are hexadecimal.
+    std::wstring t = Trim(text);
+    if (t.empty()) return false;
+    std::vector<std::wstring> parts;
+    std::wstring cur;
+    for (size_t i = 0; i < t.size(); ++i) {
+        if (t[i] == L',' ) { parts.push_back(Trim(cur)); cur.clear(); continue; }
+        if (t[i] == L'-' && i + 1 < t.size() && t[i + 1] == L'>') { parts.push_back(Trim(cur)); cur.clear(); ++i; continue; }
+        cur += t[i];
+    }
+    parts.push_back(Trim(cur));
+
+    PointerChain chain;
+    const std::wstring& head = parts[0];
+    if (head.empty()) return false;
+    size_t plus = head.rfind(L'+');
+    if (plus != std::wstring::npos) {
+        chain.module = Trim(head.substr(0, plus));
+        int64_t base;
+        if (chain.module.empty() || !ParseHexNumber(head.substr(plus + 1), &base) || base < 0) return false;
+        chain.base = (uint64_t)base;
+    } else {
+        int64_t base;
+        if (!ParseHexNumber(head, &base) || base <= 0) return false;
+        chain.base = (uint64_t)base;
+    }
+    for (size_t i = 1; i < parts.size(); ++i) {
+        int64_t off;
+        if (!ParseHexNumber(parts[i], &off)) return false;
+        chain.offsets.push_back(off);
+    }
+    chain.configured = true;
+    *out = chain;
+    return true;
+}
+
+bool ParseKey(const std::wstring& text, int* vk) {
+    std::wstring t = Lower(Trim(text));
+    if (t.empty() || t == L"none" || t == L"0") { *vk = 0; return true; }
+    if (t.size() > 2 && t[0] == L'0' && t[1] == L'x') {
+        int64_t v;
+        if (!ParseHexNumber(t, &v) || v <= 0 || v > 0xFE) return false;
+        *vk = (int)v;
+        return true;
+    }
+    if (t.size() == 1) {
+        wchar_t c = t[0];
+        if (c >= L'a' && c <= L'z') { *vk = 'A' + (c - L'a'); return true; }
+        if (c >= L'0' && c <= L'9') { *vk = '0' + (c - L'0'); return true; }
+        return false;
+    }
+    if (t[0] == L'f' && t.size() <= 3) {
+        int n;
+        if (ParseInt(t.substr(1), &n) && n >= 1 && n <= 24) { *vk = VK_F1 + n - 1; return true; }
+    }
+    if (t.rfind(L"numpad", 0) == 0 && t.size() == 7 && t[6] >= L'0' && t[6] <= L'9') {
+        *vk = VK_NUMPAD0 + (t[6] - L'0');
+        return true;
+    }
+    static const std::map<std::wstring, int> named = {
+        {L"insert", VK_INSERT}, {L"delete", VK_DELETE}, {L"home", VK_HOME}, {L"end", VK_END},
+        {L"pageup", VK_PRIOR}, {L"pagedown", VK_NEXT}, {L"tab", VK_TAB}, {L"space", VK_SPACE},
+        {L"capslock", VK_CAPITAL}, {L"lalt", VK_LMENU}, {L"ralt", VK_RMENU}, {L"lctrl", VK_LCONTROL},
+        {L"rctrl", VK_RCONTROL}, {L"lshift", VK_LSHIFT}, {L"rshift", VK_RSHIFT},
+        {L"mouse4", VK_XBUTTON1}, {L"mouse5", VK_XBUTTON2}, {L"mousemiddle", VK_MBUTTON},
+    };
+    auto it = named.find(t);
+    if (it == named.end()) return false;
+    *vk = it->second;
+    return true;
+}
+
+bool ParseColor(const std::wstring& text, Rgba* out) {
+    std::wstring t = Trim(text);
+    if (!t.empty() && t[0] == L'#') t = t.substr(1);
+    if (t.size() != 6 && t.size() != 8) return false;
+    int64_t v;
+    if (!ParseHexNumber(t, &v)) return false;
+    uint32_t u = (uint32_t)v;
+    if (t.size() == 6) u = (u << 8) | 0xFF;
+    out->r = ((u >> 24) & 0xFF) / 255.0f;
+    out->g = ((u >> 16) & 0xFF) / 255.0f;
+    out->b = ((u >> 8) & 0xFF) / 255.0f;
+    out->a = (u & 0xFF) / 255.0f;
+    return true;
+}
+
+bool ParseValueType(const std::wstring& text, ValueType* out) {
+    std::wstring t = Lower(Trim(text));
+    if (t == L"float") { *out = ValueType::Float; return true; }
+    if (t == L"double") { *out = ValueType::Double; return true; }
+    if (t == L"int" || t == L"int32" || t == L"4 bytes") { *out = ValueType::Int32; return true; }
+    if (t == L"int16" || t == L"short" || t == L"2 bytes") { *out = ValueType::Int16; return true; }
+    return false;
+}
+
+std::vector<std::wstring> ValidateRecipes(const std::vector<RecipeConfig>& recipes) {
+    std::vector<std::wstring> out;
+    const RecipeConfig* prev = nullptr;
+    for (const auto& rc : recipes) {
+        if (!rc.enabled) continue;
+        if (prev) {
+            if (rc.meatCost <= prev->meatCost)
+                out.push_back(L"Recipe '" + rc.name + L"' should cost more meat than '" + prev->name + L"'");
+            if (rc.PerMeat() <= prev->PerMeat())
+                out.push_back(L"Recipe '" + rc.name + L"' gives " + std::to_wstring(rc.PerMeat()) +
+                              L" per meat, not better than '" + prev->name + L"' (" +
+                              std::to_wstring(prev->PerMeat()) + L")");
+        }
+        prev = &rc;
+    }
+    return out;
+}
+
+Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings) {
+    Config c;
+    auto ini = ParseIni(text);
+    Reader r(ini, warnings);
+
+    r.Number(L"hunger", L"hourstoempty", &c.hoursToEmpty);
+    r.Number(L"hunger", L"starthunger", &c.startHunger);
+    r.Number(L"hunger", L"respawnhunger", &c.respawnHunger);
+    r.Boolean(L"hunger", L"decayonlywhenfocused", &c.decayOnlyWhenFocused);
+    r.Boolean(L"hunger", L"killatzero", &c.killAtZero);
+    r.Number(L"hunger", L"deathholdseconds", &c.deathHoldSeconds);
+    if (c.hoursToEmpty < 0.01) { r.Warn(L"[Hunger] HoursToEmpty too small, using 0.01"); c.hoursToEmpty = 0.01; }
+    c.startHunger = std::clamp(c.startHunger, 0.0, 100.0);
+    c.respawnHunger = std::clamp(c.respawnHunger, 1.0, 100.0);
+
+    r.Boolean(L"crafting", L"enabled", &c.craftEnabled);
+    r.Key(L"crafting", L"key", &c.craftKey);
+    r.Number(L"crafting", L"tapmaxseconds", &c.tapMaxSeconds);
+    r.Number(L"crafting", L"holdseconds", &c.craftHoldSeconds);
+    r.Number(L"crafting", L"feedratepersecond", &c.feedRatePerSecond);
+    r.Number(L"crafting", L"maxhungertocraft", &c.maxHungerToCraft);
+    r.Boolean(L"crafting", L"feedongamemeatuse", &c.feedOnGameMeatUse);
+    r.Number(L"crafting", L"gamemeatuserestorepermeat", &c.gameMeatUseRestorePerMeat);
+    r.Integer(L"crafting", L"maxdetectedmeatperevent", &c.maxDetectedMeatPerEvent);
+    c.tapMaxSeconds = std::clamp(c.tapMaxSeconds, 0.05, 2.0);
+    c.craftHoldSeconds = std::max(0.0, c.craftHoldSeconds);
+    c.feedRatePerSecond = std::max(0.0, c.feedRatePerSecond);
+
+    const wchar_t* recipeSections[3] = {L"recipelow", L"recipemid", L"recipehigh"};
+    for (int i = 0; i < 3; ++i) {
+        RecipeConfig& rc = c.recipes[i];
+        r.Text(recipeSections[i], L"name", &rc.name);
+        r.Boolean(recipeSections[i], L"enabled", &rc.enabled);
+        r.Integer(recipeSections[i], L"meatcost", &rc.meatCost);
+        r.Number(recipeSections[i], L"restore", &rc.restore);
+        rc.meatCost = std::clamp(rc.meatCost, 1, 99);
+        rc.restore = std::clamp(rc.restore, 0.0, 100.0);
+    }
+    for (const auto& w : ValidateRecipes(c.recipes)) r.Warn(w);
+    bool anyRecipe = std::any_of(c.recipes.begin(), c.recipes.end(), [](const RecipeConfig& x) { return x.enabled; });
+    if (!anyRecipe) r.Warn(L"[Recipe*] all recipes are disabled: crafting is off");
+
+    r.Pointer(L"game", L"health", &c.health);
+    r.Type(L"game", L"healthtype", &c.healthType);
+    r.Pointer(L"game", L"maxhealth", &c.maxHealth);
+    r.Type(L"game", L"maxhealthtype", &c.maxHealthType);
+    r.Text(L"game", L"savedirectory", &c.saveDirectory);
+
+    r.Boolean(L"debuffs", L"enabled", &c.debuffsEnabled);
+    ReadTier(r, L"hungry", &c.hungry);
+    ReadTier(r, L"veryhungry", &c.veryHungry);
+    ReadTier(r, L"starving", &c.starving);
+    r.Number(L"debuffs", L"drainfloor", &c.drainFloorFraction);
+    c.drainFloorFraction = std::clamp(c.drainFloorFraction, 0.01, 1.0);
+
+    for (int i = 1; i <= 8; ++i) {
+        std::wstring sec = L"meat" + std::to_wstring(i);
+        if (!ini.count(sec)) continue;
+        MeatConfig m;
+        m.name = L"Meat " + std::to_wstring(i);
+        r.Text(sec.c_str(), L"name", &m.name);
+        r.Pointer(sec.c_str(), L"count", &m.count);
+        r.Type(sec.c_str(), L"type", &m.type);
+        if (m.count.configured) c.meats.push_back(m);
+    }
+
+    HudStyle& h = c.hud;
+    r.Number(L"hud", L"positionx", &h.posX);
+    r.Number(L"hud", L"positiony", &h.posY);
+    r.Number(L"hud", L"scale", &h.scale);
+    r.Integer(L"hud", L"blocks", &h.blocks);
+    r.Boolean(L"hud", L"showlabel", &h.showLabel);
+    r.Boolean(L"hud", L"showpercent", &h.showPercent);
+    r.Boolean(L"hud", L"autohide", &h.autoHide);
+    r.Number(L"hud", L"autohideabove", &h.autoHideAbove);
+    r.Text(L"hud", L"label", &h.label);
+    r.Text(L"hud", L"font", &h.fontFamily);
+    r.Color(L"hud", L"colorfull", &h.fill);
+    r.Color(L"hud", L"colorhungry", &h.fillHungry);
+    r.Color(L"hud", L"colorveryhungry", &h.fillVeryHungry);
+    r.Color(L"hud", L"colorstarving", &h.fillStarving);
+    r.Color(L"hud", L"colorempty", &h.empty);
+    r.Color(L"hud", L"coloroutline", &h.outline);
+    r.Color(L"hud", L"colorvignette", &h.vignette);
+    h.blocks = std::clamp(h.blocks, 3, 30);
+    h.scale = std::clamp(h.scale, 0.3, 4.0);
+
+    r.Key(L"keys", L"reloadconfig", &c.reloadKey);
+    r.Key(L"keys", L"debug", &c.debugKey);
+    r.Key(L"keys", L"togglehud", &c.toggleHudKey);
+    return c;
+}
+
+std::wstring ReadTextFileUtf8(const std::wstring& path, bool* ok) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { if (ok) *ok = false; return {}; }
+    std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.size() >= 3 && (unsigned char)bytes[0] == 0xEF && (unsigned char)bytes[1] == 0xBB && (unsigned char)bytes[2] == 0xBF)
+        bytes.erase(0, 3);
+    std::wstring out;
+    if (!bytes.empty()) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, bytes.data(), (int)bytes.size(), nullptr, 0);
+        out.resize(n);
+        MultiByteToWideChar(CP_UTF8, 0, bytes.data(), (int)bytes.size(), out.data(), n);
+    }
+    // Normalise CRLF so getline-based parsing works.
+    out.erase(std::remove(out.begin(), out.end(), L'\r'), out.end());
+    if (ok) *ok = true;
+    return out;
+}
+
+Config LoadConfigFile(const std::wstring& path, std::vector<std::wstring>* warnings) {
+    bool ok = false;
+    std::wstring text = ReadTextFileUtf8(path, &ok);
+    if (!ok) {
+        if (warnings) warnings->push_back(L"Config file not found: " + path + L" (using defaults)");
+        return Config{};
+    }
+    return ParseConfig(text, warnings);
+}
+
+}  // namespace hunger

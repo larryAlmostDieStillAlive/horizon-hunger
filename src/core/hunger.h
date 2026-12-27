@@ -1,0 +1,61 @@
+#pragma once
+
+#include "core/config.h"
+
+namespace hunger {
+
+enum class Tier { Satiated, Hungry, VeryHungry, Starving, Empty };
+
+const wchar_t* TierName(Tier tier);
+
+struct DebuffState {
+    Tier tier = Tier::Satiated;
+    double maxHealthFraction = 1.0;
+    double drainPerMinute = 0.0;
+    bool vignette = false;
+};
+
+Tier TierFor(double hunger, const Config& config);
+DebuffState DebuffsFor(double hunger, const Config& config);
+
+// Hunger lost per second of active play (100 points over HoursToEmpty).
+double DecayPerSecond(const Config& config);
+
+// Hunger value with a "heal over time" style feeding queue.
+class HungerModel {
+public:
+    explicit HungerModel(const Config& config);
+
+    void SetConfig(const Config& config) { config_ = config; }
+
+    double Value() const { return value_; }
+    // Amount still queued to be added (shown as a light preview on the HUD).
+    double Pending() const { return pending_; }
+    void SetValue(double value);  // also clears the feeding queue
+
+    // Advances time. `active` = gameplay is running, so hunger decays.
+    void Tick(double seconds, bool active);
+
+    // Queues `amount` points, added at FeedRatePerSecond (0 = instant).
+    void Feed(double amount);
+    bool CanCraft() const { return value_ + pending_ < config_.maxHungerToCraft; }
+    bool IsEmpty() const { return value_ <= 0.0 && pending_ <= 0.0; }
+
+private:
+    Config config_;
+    double value_ = 100.0;
+    double pending_ = 0.0;
+};
+
+// Result of applying hunger debuffs to the current health value.
+struct HealthAdjustment {
+    bool write = false;
+    double health = 0.0;
+};
+
+// Caps health to tier.maxHealthFraction * maxHealth and drains it over time,
+// never below drainFloor * maxHealth (only an empty bar kills).
+HealthAdjustment ApplyDebuffs(double health, double maxHealth, const DebuffState& debuffs,
+                              double dtSeconds, double drainFloorFraction);
+
+}  // namespace hunger

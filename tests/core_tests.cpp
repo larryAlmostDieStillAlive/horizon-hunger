@@ -1,0 +1,340 @@
+#include <windows.h>
+
+#include <filesystem>
+#include <map>
+
+#include "core/config.h"
+#include "core/crafting.h"
+#include "core/hunger.h"
+#include "core/save_registry.h"
+#include "test_main.h"
+
+using namespace hunger;
+
+// ---------- config ----------
+
+TEST(config_defaults_take_five_hours_to_empty) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK_NEAR(c.hoursToEmpty, 5.0, 1e-9);
+    CHECK_NEAR(DecayPerSecond(c) * 5 * 3600, 100.0, 1e-6);
+}
+
+TEST(config_reads_values_case_insensitive_with_comments) {
+    std::vector<std::wstring> w;
+    Config c = ParseConfig(
+        L"[Hunger]\nHoursToEmpty = 8 ; long game\nKillAtZero=false\n"
+        L"[crafting]\nkey=F6\nHoldSeconds=1.5\n"
+        L"[RecipeMid]\nMeatCost=4\nRestore=64\n"
+        L"[Hud]\nColorFull=#FF000080\n",
+        &w);
+    CHECK_NEAR(c.hoursToEmpty, 8.0, 1e-9);
+    CHECK(!c.killAtZero);
+    CHECK(c.craftKey == VK_F6);
+    CHECK_NEAR(c.craftHoldSeconds, 1.5, 1e-9);
+    CHECK(c.recipes[1].meatCost == 4);
+    CHECK_NEAR(c.recipes[1].restore, 64.0, 1e-9);
+    CHECK_NEAR(c.hud.fill.r, 1.0, 1e-6);
+    CHECK_NEAR(c.hud.fill.a, 128 / 255.0, 1e-3);
+    CHECK(w.empty());
+}
+
+TEST(config_invalid_value_warns_and_keeps_default) {
+    std::vector<std::wstring> w;
+    Config c = ParseConfig(L"[Hunger]\nHoursToEmpty=lots\n", &w);
+    CHECK_NEAR(c.hoursToEmpty, 5.0, 1e-9);
+    CHECK(w.size() == 1);
+}
+
+TEST(default_recipes_give_better_value_when_bigger) {
+    Config c;
+    CHECK(ValidateRecipes(c.recipes).empty());
+    CHECK(c.recipes[0].PerMeat() < c.recipes[1].PerMeat());
+    CHECK(c.recipes[1].PerMeat() < c.recipes[2].PerMeat());
+}
+
+TEST(recipe_with_worse_value_is_reported) {
+    std::vector<std::wstring> w;
+    ParseConfig(L"[RecipeHigh]\nMeatCost=10\nRestore=100\n", &w);  // 10/meat < Mid 18.3/meat
+    CHECK(w.size() == 1);
+}
+
+TEST(pointer_chain_cheat_engine_formats) {
+    PointerChain p;
+    CHECK(ParsePointerChain(L"HorizonForbiddenWest.exe+812ABC0 -> 10 -> 0x88 -> -8", &p));
+    CHECK(p.module == L"HorizonForbiddenWest.exe");
+    CHECK(p.base == 0x812ABC0);
+    CHECK(p.offsets.size() == 3);
+    CHECK(p.offsets[0] == 0x10 && p.offsets[1] == 0x88 && p.offsets[2] == -8);
+    CHECK(ParsePointerChain(L"Game.exe+0x10, 20, 30", &p));
+    CHECK(p.offsets.size() == 2 && p.offsets[1] == 0x30);
+    CHECK(ParsePointerChain(L"7FF612340000", &p));
+    CHECK(p.module.empty() && p.base == 0x7FF612340000ull && p.offsets.empty());
+    CHECK(!ParsePointerChain(L"Game.exe+zz", &p));
+    CHECK(!ParsePointerChain(L"+10", &p));
+}
+
+TEST(key_names) {
+    int vk = -1;
+    CHECK(ParseKey(L"F7", &vk) && vk == VK_F7);
+    CHECK(ParseKey(L"j", &vk) && vk == 'J');
+    CHECK(ParseKey(L"Numpad5", &vk) && vk == VK_NUMPAD5);
+    CHECK(ParseKey(L"0x76", &vk) && vk == 0x76);
+    CHECK(ParseKey(L"none", &vk) && vk == 0);
+    CHECK(!ParseKey(L"F99", &vk));
+}
+
+// ---------- hunger model ----------
+
+TEST(decays_only_while_active) {
+    Config c;
+    HungerModel m(c);
+    m.Tick(3600, false);
+    CHECK_NEAR(m.Value(), 100.0, 1e-9);
+    m.Tick(3600, true);
+    CHECK_NEAR(m.Value(), 80.0, 1e-6);
+    for (int i = 0; i < 5 * 3600; ++i) m.Tick(1, true);
+    CHECK(m.IsEmpty());
+}
+
+TEST(feeding_fills_gradually_like_healing) {
+    Config c;
+    c.feedRatePerSecond = 5.0;
+    HungerModel m(c);
+    m.SetValue(20.0);
+    m.Feed(55.0);
+    CHECK_NEAR(m.Value(), 20.0, 1e-9);
+    CHECK_NEAR(m.Pending(), 55.0, 1e-9);
+    m.Tick(2.0, false);
+    CHECK_NEAR(m.Value(), 30.0, 1e-9);
+    CHECK_NEAR(m.Pending(), 45.0, 1e-9);
+    m.Tick(100.0, false);
+    CHECK_NEAR(m.Value(), 75.0, 1e-9);
+    CHECK_NEAR(m.Pending(), 0.0, 1e-9);
+}
+
+TEST(feeding_never_exceeds_full) {
+    Config c;
+    HungerModel m(c);
+    m.SetValue(90.0);
+    m.Feed(100.0);
+    CHECK_NEAR(m.Pending(), 10.0, 1e-9);
+    m.Tick(60.0, false);
+    CHECK_NEAR(m.Value(), 100.0, 1e-9);
+}
+
+TEST(instant_feed_when_rate_zero) {
+    Config c;
+    c.feedRatePerSecond = 0.0;
+    HungerModel m(c);
+    m.SetValue(10.0);
+    m.Feed(15.0);
+    CHECK_NEAR(m.Value(), 25.0, 1e-9);
+}
+
+TEST(tiers_and_debuffs_get_worse_with_hunger) {
+    Config c;
+    CHECK(TierFor(80, c) == Tier::Satiated);
+    CHECK(TierFor(40, c) == Tier::Hungry);
+    CHECK(TierFor(20, c) == Tier::VeryHungry);
+    CHECK(TierFor(5, c) == Tier::Starving);
+    CHECK(TierFor(0, c) == Tier::Empty);
+    CHECK(DebuffsFor(80, c).maxHealthFraction > DebuffsFor(40, c).maxHealthFraction);
+    CHECK(DebuffsFor(40, c).maxHealthFraction > DebuffsFor(20, c).maxHealthFraction);
+    CHECK(DebuffsFor(20, c).maxHealthFraction > DebuffsFor(5, c).maxHealthFraction);
+    CHECK(DebuffsFor(5, c).vignette);
+    c.debuffsEnabled = false;
+    CHECK_NEAR(DebuffsFor(5, c).maxHealthFraction, 1.0, 1e-9);
+}
+
+TEST(debuffs_cap_health_and_drain_never_kills) {
+    DebuffState d;
+    d.maxHealthFraction = 0.5;
+    HealthAdjustment a = ApplyDebuffs(400, 500, d, 0.05, 0.05);
+    CHECK(a.write && std::fabs(a.health - 250) < 1e-9);
+    a = ApplyDebuffs(200, 500, d, 0.05, 0.05);
+    CHECK(!a.write);
+    d.drainPerMinute = 100.0;  // whole bar per minute
+    a = ApplyDebuffs(30, 500, d, 60.0, 0.05);
+    CHECK(a.write && std::fabs(a.health - 25) < 1e-9);  // floor = 5% of 500
+    CHECK(!ApplyDebuffs(0, 500, d, 1, 0.05).write);
+}
+
+// ---------- crafting ----------
+
+struct FakeInventory : MeatInventory {
+    std::vector<std::optional<int>> counts;
+    bool failWrites = false;
+    int MeatTypes() const override { return (int)counts.size(); }
+    std::optional<int> Count(int i) override { return counts[i]; }
+    bool SetCount(int i, int v) override {
+        if (failWrites) return false;
+        counts[i] = v;
+        return true;
+    }
+};
+
+static CraftEvent Hold(RationCrafter& cr, FakeInventory& inv, double seconds, double hunger = 50) {
+    CraftEvent last;
+    for (double t = 0; t < seconds; t += 0.05) {
+        CraftEvent e = cr.Update(true, hunger, 0.05, inv);
+        if (e.result != CraftResult::None) last = e;
+    }
+    return last;
+}
+
+static CraftEvent Release(RationCrafter& cr, FakeInventory& inv) { return cr.Update(false, 50, 0.05, inv); }
+
+TEST(tap_cycles_recipes_low_mid_high) {
+    Config c;
+    RationCrafter cr(c);
+    FakeInventory inv;
+    inv.counts = {5};
+    CHECK(cr.Selected() == 0);
+    Hold(cr, inv, 0.1);
+    CHECK(Release(cr, inv).result == CraftResult::RecipeChanged);
+    CHECK(cr.Selected() == 1);
+    Hold(cr, inv, 0.1);
+    Release(cr, inv);
+    CHECK(cr.Selected() == 2);
+    Hold(cr, inv, 0.1);
+    Release(cr, inv);
+    CHECK(cr.Selected() == 0);
+}
+
+TEST(tap_skips_disabled_recipes) {
+    Config c;
+    c.recipes[1].enabled = false;
+    RationCrafter cr(c);
+    FakeInventory inv;
+    inv.counts = {5};
+    Hold(cr, inv, 0.1);
+    Release(cr, inv);
+    CHECK(cr.Selected() == 2);
+}
+
+TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
+    Config c;
+    RationCrafter cr(c);
+    FakeInventory inv;
+    inv.counts = {1, 5};
+    Hold(cr, inv, 0.1);
+    Release(cr, inv);  // select Mid: 3 meat
+    CraftEvent e = Hold(cr, inv, c.tapMaxSeconds + c.craftHoldSeconds + 0.2);
+    CHECK(e.result == CraftResult::Crafted);
+    CHECK_NEAR(e.restore, c.recipes[1].restore, 1e-9);
+    CHECK(inv.counts[0] == 0 && inv.counts[1] == 3);
+    CHECK(e.consumed.size() == 2 && e.consumed[0] == 1 && e.consumed[1] == 2);
+    // Holding on does not craft again until the key is released.
+    CHECK(Hold(cr, inv, 5.0).result == CraftResult::None);
+}
+
+TEST(release_before_done_cancels_and_keeps_meat) {
+    Config c;
+    RationCrafter cr(c);
+    FakeInventory inv;
+    inv.counts = {3};
+    Hold(cr, inv, c.tapMaxSeconds + 1.0);
+    CHECK(cr.Crafting());
+    CHECK(cr.Progress() > 0.0 && cr.Progress() < 1.0);
+    CHECK(Release(cr, inv).result == CraftResult::Cancelled);
+    CHECK(inv.counts[0] == 3);
+    CHECK(cr.Selected() == 0);  // a long press never changes the recipe
+}
+
+TEST(not_enough_meat_and_full_are_reported) {
+    Config c;
+    RationCrafter cr(c);
+    FakeInventory inv;
+    inv.counts = {0, std::nullopt};
+    CHECK(Hold(cr, inv, 1.0).result == CraftResult::NotEnoughMeat);
+    Release(cr, inv);
+    inv.counts = {5, 0};
+    CHECK(Hold(cr, inv, 1.0, 99.0).result == CraftResult::Full);
+    CHECK(inv.counts[0] == 5);
+}
+
+TEST(failed_write_rolls_back) {
+    Config c;
+    RationCrafter cr(c);
+    FakeInventory inv;
+    inv.counts = {2};
+    inv.failWrites = true;
+    CHECK(Hold(cr, inv, c.tapMaxSeconds + c.craftHoldSeconds + 0.2).result == CraftResult::WriteFailed);
+    CHECK(inv.counts[0] == 2);
+}
+
+TEST(detector_feeds_on_game_meat_use_but_not_own_crafts_or_loads) {
+    MeatUseDetector d;
+    std::vector<std::optional<int>> counts = {10, 4};
+    d.Update(counts, 0.05, 10);
+    counts = {8, 4};
+    auto spent = d.Update(counts, 0.05, 10);
+    CHECK(spent[0] == 2 && spent[1] == 0);
+
+    d.ExpectDecrease(1, 3);  // the mod crafted with 3 meat
+    counts = {8, 1};
+    spent = d.Update(counts, 0.05, 10);
+    CHECK(spent[1] == 0);
+
+    counts = {50, 1};  // increases never count
+    CHECK(d.Update(counts, 0.05, 10)[0] == 0);
+    counts = {10, 1};  // a jump of 40 is a load, not cooking
+    CHECK(d.Update(counts, 0.05, 10)[0] == 0);
+
+    d.SuppressFor(1.0);
+    counts = {5, 1};
+    CHECK(d.Update(counts, 0.5, 10)[0] == 0);
+    counts = {4, 1};
+    CHECK(d.Update(counts, 0.6, 10)[0] == 0);  // still suppressed this tick
+    counts = {3, 1};
+    CHECK(d.Update(counts, 0.05, 10)[0] == 1);
+}
+
+TEST(detector_ignores_failed_reads) {
+    MeatUseDetector d;
+    d.Update({10}, 0.05, 10);
+    CHECK(d.Update({std::nullopt}, 0.05, 10)[0] == 0);
+    CHECK(d.Update({7}, 0.05, 10)[0] == 0);  // no baseline after a failed read
+}
+
+// ---------- save registry ----------
+
+static std::wstring TempPath(const wchar_t* name) {
+    wchar_t buf[MAX_PATH];
+    GetTempPathW(MAX_PATH, buf);
+    std::wstring dir = std::wstring(buf) + L"hungermod_tests";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir + L"\\" + name;
+}
+
+TEST(save_registry_roundtrip_and_time_check) {
+    std::wstring path = TempPath(L"state.ini");
+    DeleteFileW(path.c_str());
+    {
+        SaveRegistry r(path);
+        r.Record(L"C:\\x\\QuickSave0.dat", 42.5, 1000000000ull);
+        r.UpdateObservedMaxHealth(320);
+        CHECK(r.Store());
+    }
+    SaveRegistry r(path);
+    CHECK(r.Load());
+    auto v = r.Lookup(L"quicksave0.dat", 1000000000ull + 10'000'000ull);  // 1 s later: same save
+    CHECK(v.has_value() && std::fabs(*v - 42.5) < 1e-6);
+    CHECK(!r.Lookup(L"quicksave0.dat", 1000000000ull + 600'000'000ull).has_value());  // rewritten later
+    CHECK(!r.Lookup(L"autosave0.dat", 1000000000ull).has_value());
+    CHECK_NEAR(r.ObservedMaxHealth(), 320, 1e-9);
+    DeleteFileW(path.c_str());
+}
+
+int main() {
+    int failedCases = 0;
+    for (auto& c : t::Registry()) {
+        int before = t::Failures();
+        c.fn();
+        bool ok = t::Failures() == before;
+        if (!ok) ++failedCases;
+        std::printf("%s %s\n", ok ? "[ OK ]" : "[FAIL]", c.name);
+    }
+    std::printf("\n%zu tests, %d failed\n", t::Registry().size(), failedCases);
+    return failedCases == 0 ? 0 : 1;
+}

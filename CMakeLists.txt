@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.24)
+project(HungerMod LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Static CRT: the mod DLL needs no Visual C++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_compile_options(/W4 /utf-8 /permissive-)
+
+include(FetchContent)
+# SOURCE_SUBDIR points nowhere so MinHook's own CMake project is not added;
+# we compile its sources into a static library below.
+FetchContent_Declare(minhook
+    GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+    GIT_TAG v1.3.3
+    SOURCE_SUBDIR do-not-add)
+FetchContent_MakeAvailable(minhook)
+
+add_library(minhook_static STATIC
+    ${minhook_SOURCE_DIR}/src/buffer.c
+    ${minhook_SOURCE_DIR}/src/hook.c
+    ${minhook_SOURCE_DIR}/src/trampoline.c
+    ${minhook_SOURCE_DIR}/src/hde/hde64.c)
+target_include_directories(minhook_static PUBLIC ${minhook_SOURCE_DIR}/include)
+target_compile_options(minhook_static PRIVATE /W0)
+
+add_library(hunger_core STATIC
+    src/core/config.cpp
+    src/core/hunger.cpp
+    src/core/crafting.cpp
+    src/core/save_registry.cpp)
+target_include_directories(hunger_core PUBLIC src)
+
+add_executable(hunger_tests tests/core_tests.cpp)
+target_link_libraries(hunger_tests PRIVATE hunger_core)
+
+enable_testing()
+add_test(NAME hunger_tests COMMAND hunger_tests)
