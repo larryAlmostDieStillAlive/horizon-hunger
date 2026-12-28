@@ -223,7 +223,8 @@ Tests:
 - `save_monitor_tests`: real file APIs through the hooks.
 - `native_tests`: the game-job logic against fake engine structures with the
   real layout, and the signatures against the real `HorizonForbiddenWest.exe`
-  when it sits next to the repo (otherwise that case is skipped).
+  when it sits next to the repo or the `HFW_EXE` environment variable points
+  to it (otherwise that case is skipped).
 - `e2e_fake_game`: a fake `HorizonForbiddenWest.exe` loads the real proxy and
   checks the health cap, death, meat detection and save recording.
 
