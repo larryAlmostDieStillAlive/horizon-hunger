@@ -77,6 +77,8 @@ right machine part, or it kills her. Both bars are stored per save.
   The full list is in [docs/SICKNESS-TABLE.md](docs/SICKNESS-TABLE.md).
 - **Gradual feeding**, like healing: crafted food fills the bar at
   `FeedRatePerSecond`, and the incoming amount shows as a lighter preview.
+- **Meat spent by the game** (cooking, crafting) also feeds you, but only in the
+  last 3 blocks of the bar, and never past them (`GameMeatUseFeedsBelow`).
 - **Debuffs by tier**:
 
   | Tier | Hunger | Health cap | Health drain | Screen |
@@ -228,6 +230,8 @@ Hunger duration is `[Hunger] SecondsToEmpty` (24000 = 6 h 40 min, one block ever
   pointer mode until it is updated.
 - Hunger keeps draining in the pause menu (alt-tab, the main menu and loading
   screens pause it).
+- Selling or dropping meat counts as "meat used by the game" and feeds you a
+  little. Set `FeedOnGameMeatUse = false` if you mind.
 - Medicine needs automatic game access (the pointer fallback only knows meat).
 - Item IDs were checked on game versions 1.0.37.0 and 1.5.80.0. Metal Shards as a cure has
   not been tested in game yet.

@@ -43,6 +43,7 @@ int wmain() {
     snprintf(ini, sizeof(ini),
              "[Hunger]\nHoursToEmpty=0.002\nStartDelaySeconds=0\nStartHunger=100\nDecayOnlyWhenFocused=false\nDeathHoldSeconds=2\n"
              "[Debuffs]\nLastBlockSeconds=0.3\n"  // the whole bar lasts 7 s here: slide fast
+             "[Crafting]\nGameMeatUseRestorePerMeat=15\n"
              "[Game]\nHealth=HorizonForbiddenWest.exe+%llX\nMaxHealth=HorizonForbiddenWest.exe+%llX\nSaveDirectory=%s\n"
              "[Meat1]\nName=Test Meat\nCount=HorizonForbiddenWest.exe+%llX\nType=int32\n",
              Rva(&g_health), Rva(&g_maxHealth), savesA, Rva(&g_meat));
@@ -61,6 +62,7 @@ int wmain() {
     bool capped = false, dead = false, heldAtOne = false;
     for (int i = 0; i < 250; ++i) {  // 25 s
         Sleep(100);
+        if (i == 20) g_meat = 5;  // the game spends 2 meat (cooking)
         if (i == 30) {            // the game writes a save
             HANDLE h = CreateFileW((saves + L"\\quicksave0.dat").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
             DWORD w;
@@ -79,6 +81,7 @@ int wmain() {
 
     std::string log = ReadAll(dir + L"\\HungerMod.log");
     std::string state = ReadAll(dir + L"\\HungerMod_state.ini");
+    bool meatSeen = log.find("Game used 2 meat") != std::string::npos;
     bool saved = state.find("quicksave0.dat") != std::string::npos;
     bool starvedLogged = log.find("Starved") != std::string::npos;
     // This host has none of the game's code: auto mode must fall back to the ini pointers.
@@ -88,8 +91,9 @@ int wmain() {
     std::printf("%s health capped by hunger debuffs (min %.1f)\n", capped ? "PASS" : "FAIL", minHealth);
     std::printf("%s last block held health at 1\n", heldAtOne ? "PASS" : "FAIL");
     std::printf("%s starvation set health to 0\n", dead && starvedLogged ? "PASS" : "FAIL");
+    std::printf("%s game meat use detected\n", meatSeen ? "PASS" : "FAIL");
     std::printf("%s save recorded in state file\n", saved ? "PASS" : "FAIL");
-    bool ok = forwarded && fellBack && capped && heldAtOne && dead && starvedLogged && saved;
+    bool ok = forwarded && fellBack && capped && heldAtOne && dead && starvedLogged && meatSeen && saved;
     std::fflush(stdout);
     ExitProcess(ok ? 0 : 1);  // never FreeLibrary: the mod thread is still running
 }

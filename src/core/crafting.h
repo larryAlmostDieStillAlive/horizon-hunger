@@ -84,4 +84,27 @@ private:
     double pressSeconds_ = 0.0;
 };
 
+// Hunger that pieces of meat spent by the game itself (cooking) give: only while the
+// bar is below elow (its last blocks), and never past it.
+double GameMeatFeed(double hunger, int pieces, double perPiece, double below);
+
+// Detects meat spent by the game itself (cooking, crafting) by watching counts.
+// Decreases caused by the mod are announced with ExpectDecrease. Baselines are
+// reset whenever a read fails and suppressed after a save load, so loading a
+// save with less meat never feeds you.
+class MeatUseDetector {
+public:
+    void Reset();
+    void SuppressFor(double seconds) { suppress_ = seconds; Reset(); }
+    void ExpectDecrease(int index, int amount);
+
+    // Returns the number of pieces spent by the game for each index.
+    std::vector<int> Update(const std::vector<std::optional<int>>& counts, double dt, int maxPerEvent);
+
+private:
+    std::vector<std::optional<int>> last_;
+    std::vector<int> expected_;
+    double suppress_ = 0.0;
+};
+
 }  // namespace hunger

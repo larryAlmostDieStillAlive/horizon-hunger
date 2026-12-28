@@ -540,6 +540,52 @@ TEST(failed_write_rolls_back) {
     CHECK(inv.counts[0] == 2);
 }
 
+TEST(detector_feeds_on_game_meat_use_but_not_own_crafts_or_loads) {
+    MeatUseDetector d;
+    std::vector<std::optional<int>> counts = {10, 4};
+    d.Update(counts, 0.05, 10);
+    counts = {8, 4};
+    auto spent = d.Update(counts, 0.05, 10);
+    CHECK(spent[0] == 2 && spent[1] == 0);
+
+    d.ExpectDecrease(1, 3);  // the mod crafted with 3 meat
+    counts = {8, 1};
+    spent = d.Update(counts, 0.05, 10);
+    CHECK(spent[1] == 0);
+
+    counts = {50, 1};  // increases never count
+    CHECK(d.Update(counts, 0.05, 10)[0] == 0);
+    counts = {10, 1};  // a jump of 40 is a load, not cooking
+    CHECK(d.Update(counts, 0.05, 10)[0] == 0);
+
+    d.SuppressFor(1.0);
+    counts = {5, 1};
+    CHECK(d.Update(counts, 0.5, 10)[0] == 0);
+    counts = {4, 1};
+    CHECK(d.Update(counts, 0.6, 10)[0] == 0);  // still suppressed this tick
+    counts = {3, 1};
+    CHECK(d.Update(counts, 0.05, 10)[0] == 1);
+}
+
+// Cooking only helps a nearly empty bar, and never past the last 3 blocks.
+TEST(game_cooking_feeds_only_in_the_last_blocks_and_never_past_them) {
+    CHECK_NEAR(GameMeatFeed(10, 1, 15, 30), 15.0, 1e-9);
+    CHECK_NEAR(GameMeatFeed(20, 2, 15, 30), 10.0, 1e-9);  // stops at 30
+    CHECK_NEAR(GameMeatFeed(30, 2, 15, 30), 0.0, 1e-9);
+    CHECK_NEAR(GameMeatFeed(70, 3, 15, 30), 0.0, 1e-9);   // fuller bar: nothing
+    CHECK_NEAR(GameMeatFeed(5, 0, 15, 30), 0.0, 1e-9);
+    Config d = ParseConfig(L"", nullptr);
+    CHECK(d.feedOnGameMeatUse && d.gameMeatUseFeedsBelow == 30.0);
+    CHECK(ParseConfig(L"[Crafting]\nGameMeatUseFeedsBelow=50\n", nullptr).gameMeatUseFeedsBelow == 50.0);
+}
+
+TEST(detector_ignores_failed_reads) {
+    MeatUseDetector d;
+    d.Update({10}, 0.05, 10);
+    CHECK(d.Update({std::nullopt}, 0.05, 10)[0] == 0);
+    CHECK(d.Update({7}, 0.05, 10)[0] == 0);  // no baseline after a failed read
+}
+
 // ---------- save registry ----------
 
 static std::wstring TempPath(const wchar_t* name) {

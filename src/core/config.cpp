@@ -465,6 +465,11 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Number(L"crafting", L"holdseconds", &c.craftHoldSeconds);
     r.Number(L"crafting", L"feedratepersecond", &c.feedRatePerSecond);
     r.Number(L"crafting", L"maxhungertocraft", &c.maxHungerToCraft);
+    r.Boolean(L"crafting", L"feedongamemeatuse", &c.feedOnGameMeatUse);
+    r.Number(L"crafting", L"gamemeatuserestorepermeat", &c.gameMeatUseRestorePerMeat);
+    r.Number(L"crafting", L"gamemeatusefeedsbelow", &c.gameMeatUseFeedsBelow);
+    c.gameMeatUseFeedsBelow = std::clamp(c.gameMeatUseFeedsBelow, 0.0, 100.0);
+    r.Integer(L"crafting", L"maxdetectedmeatperevent", &c.maxDetectedMeatPerEvent);
     r.Number(L"crafting", L"costcoefficient", &c.costCoefficient);
     r.Boolean(L"crafting", L"crouchwhilecrafting", &c.crouchWhileCrafting);
     c.tapMaxSeconds = std::clamp(c.tapMaxSeconds, 0.05, 2.0);
