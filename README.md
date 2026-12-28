@@ -1,8 +1,8 @@
 # Horizon Hunger — survival hunger and sickness for Horizon Forbidden West (PC)
 
 A hunger bar for Aloy. It drains slowly while you play (one block every 40
-minutes by default, 6 h 40 min from full to empty), you craft rations from the food in your inventory to refill
-it, hunger makes you weaker, and an empty bar kills you. Now and then Aloy also
+minutes by default, 6 h 40 min from full to empty), you craft rations from
+the food in your inventory to refill it, hunger makes you weaker, and an empty bar kills you. Now and then Aloy also
 catches one of 148 diseases: a second bar fills up until you cure it with the
 right machine part, or it kills her. Both bars are stored per save.
 

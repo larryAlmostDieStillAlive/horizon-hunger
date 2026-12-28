@@ -10,24 +10,31 @@ try {
     $stage = Join-Path 'dist' $name
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory -Force $stage | Out-Null
-    Copy-Item build\Release\winmm.dll, HungerMod.ini, THIRD_PARTY_NOTICES.md $stage
-    Copy-Item docs\SICKNESS-TABLE.md, docs\hud_preview.png $stage
+    Copy-Item build\Release\winmm.dll, HungerMod.ini, docs\hud_preview.png $stage
     Copy-Item install\install.ps1, install\install.bat, install\uninstall.ps1, install\uninstall.bat $stage
 
-    # Player README: the repo README without the development section, with
-    # links to the files that sit next to it in the zip.
-    $readme = [IO.File]::ReadAllText((Resolve-Path README.md))
-    $readme = [regex]::Replace($readme, '(?ms)^## Building\r?\n.*?(?=^## )', '')
-    $readme = $readme.Replace('docs/', '')
-    [IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) 'README.md'), $readme)
+    # Documents ship as plain .txt. The README loses its development section,
+    # and links point to the files that sit next to it in the zip.
+    . .\tools\md2txt.ps1
+    $docs = [ordered]@{ 'README.md' = 'README.txt'; 'docs\SICKNESS-TABLE.md' = 'SICKNESS-TABLE.txt';
+                        'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.txt' }
+    foreach ($src in $docs.Keys) {
+        $text = [IO.File]::ReadAllText((Resolve-Path $src))
+        if ($src -eq 'README.md') { $text = [regex]::Replace($text, '(?ms)^## Building\r?\n.*?(?=^## )', '') }
+        $text = ConvertTo-PlainText ($text.Replace('docs/', ''))
+        foreach ($md in $docs.Keys) { $text = $text.Replace((Split-Path $md -Leaf), $docs[$md]) }
+        $utf8Bom = New-Object System.Text.UTF8Encoding $true
+        [IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) $docs[$src]), $text + "`r`n", $utf8Bom)
+    }
 
-    # Nothing about the source project may ship.
-    $forbidden = 'docs/|docs\\|src/|tests/|\.cpp\b|build\.ps1|package\.ps1|CMake|ctest|hud_preview\.exe|odd/|HFW_EXE|Claude|Anthropic|\bAI\b|approved|draft'
-    $hits = Get-ChildItem $stage -File -Include *.md, *.ini, *.ps1, *.bat -Recurse |
-        Select-String -Pattern $forbidden
+    # Nothing about the source project may ship, and no Markdown.
+    $forbidden = 'docs/|docs\\|src/|tests/|\.cpp\b|\.md\b|build\.ps1|package\.ps1|CMake|ctest|hud_preview\.exe|odd/|HFW_EXE|Claude|Anthropic|\bAI\b|approved|draft|\*\*|^#|\]\('
+    $hits = @(Get-ChildItem $stage -File -Include *.txt, *.ini, *.ps1, *.bat -Recurse | Select-String -Pattern $forbidden |
+        Where-Object { -not ($_.Filename -like '*.ps1' -and $_.Line -match '^\s*#') })
+    $hits += @(Get-ChildItem $stage -File -Filter *.md | ForEach-Object { [pscustomobject]@{ Filename = $_.Name; LineNumber = 0; Line = 'Markdown file' } })
     if ($hits) {
         $hits | ForEach-Object { Write-Host "  $($_.Filename):$($_.LineNumber): $($_.Line.Trim())" }
-        throw 'Release files mention the source project (see above)'
+        throw 'Release files mention the source project or are not plain text (see above)'
     }
 
     $zip = Join-Path 'dist' "$name.zip"
