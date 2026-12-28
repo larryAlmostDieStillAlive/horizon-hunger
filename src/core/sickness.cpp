@@ -134,8 +134,10 @@ const Disease* SicknessModel::Current() const {
 
 int SicknessModel::Tick(double dt, bool active, double hunger) {
     if (Sick()) {
-        // Medicine first, then the disease keeps rising while playing.
-        if (pendingCure_ > 0) {
+        // While medicine is still lowering the bar the disease does not rise, so a full
+        // cure really cures.
+        bool curing = pendingCure_ > 0;
+        if (curing) {
             double rate = config_.feedRatePerSecond;
             double step = rate > 0 ? std::min(pendingCure_, rate * dt) : pendingCure_;
             pendingCure_ -= step;
@@ -146,7 +148,7 @@ int SicknessModel::Tick(double dt, bool active, double hunger) {
                 return -1;
             }
         }
-        if (active) {
+        if (active && !curing) {
             double full = config_.sickness.secondsToFull[std::clamp(Current()->tier, 1, 4) - 1];
             value_ = std::min(100.0, value_ + 100.0 / std::max(1.0, full) * dt);
         }

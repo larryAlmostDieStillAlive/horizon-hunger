@@ -305,6 +305,37 @@ TEST(feeding_fills_gradually_like_healing) {
     CHECK_NEAR(m.Pending(), 0.0, 1e-9);
 }
 
+// Regression (real game): the bars must not keep moving while food or medicine is
+// still being applied, or a Full Cure ends with sickness left.
+TEST(hunger_does_not_drop_while_food_is_filling_the_bar) {
+    Config c;
+    c.feedRatePerSecond = 5.0;
+    c.secondsToEmpty = 100;  // 1 point per second
+    HungerModel m(c);
+    m.SetValue(20.0);
+    m.Feed(10.0);
+    m.Tick(1.0, true);
+    CHECK_NEAR(m.Value(), 25.0, 1e-9);  // +5 food, no decay
+    m.Tick(1.0, true);
+    CHECK_NEAR(m.Value(), 30.0, 1e-9);
+    CHECK_NEAR(m.Pending(), 0.0, 1e-9);
+    m.Tick(1.0, true);
+    CHECK_NEAR(m.Value(), 29.0, 1e-9);  // decay again once it is done
+}
+
+TEST(full_cure_cures_even_when_the_disease_grows_fast) {
+    Config c = ParseConfig(L"[Sickness]\nSecondsToFullTier1 = 10\n", nullptr);
+    c.feedRatePerSecond = 10.0;
+    SicknessModel m(c, [] { return 0.999; });
+    m.Start(0, 95.0);  // tier 1, fills in 10 s
+    m.Treat(100.0);
+    for (int i = 0; i < 9; ++i) m.Tick(1.0, true, 100);
+    CHECK(m.Sick());
+    CHECK_NEAR(m.Value(), 5.0, 1e-9);           // only the cure moved the bar
+    m.Tick(1.0, true, 100);
+    CHECK(!m.Sick());                          // cured
+}
+
 TEST(feeding_never_exceeds_full) {
     Config c;
     HungerModel m(c);

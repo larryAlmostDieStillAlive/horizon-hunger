@@ -54,14 +54,16 @@ void HungerModel::SetValue(double value) {
 
 void HungerModel::Tick(double seconds, bool active) {
     if (seconds <= 0.0) return;
-    if (pending_ > 0.0) {
+    // While food is still filling the bar, the bar does not drop (it would eat the food).
+    bool feeding = pending_ > 0.0;
+    if (feeding) {
         // Feeding keeps going while paused too, like a heal that was already started.
         double add = std::min(pending_, config_.feedRatePerSecond * seconds);
         value_ = std::min(100.0, value_ + add);
         pending_ -= add;
         if (value_ >= 100.0 || pending_ < 1e-9) pending_ = 0.0;
     }
-    if (active) value_ = std::max(0.0, value_ - DecayPerSecond(config_) * seconds);
+    if (active && !feeding) value_ = std::max(0.0, value_ - DecayPerSecond(config_) * seconds);
 }
 
 void HungerModel::Feed(double amount) {
