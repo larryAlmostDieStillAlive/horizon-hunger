@@ -11,15 +11,19 @@
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/save_registry.h"
+#include <memory>
+
+#include "game/game_access.h"
 #include "game/log.h"
-#include "game/memory.h"
+#include "game/native_game.h"
+#include "game/pointer_game.h"
 #include "game/save_monitor.h"
 #include "ui/overlay.h"
 
 namespace hunger {
 namespace {
 
-constexpr wchar_t kVersion[] = L"1.0.0";
+constexpr wchar_t kVersion[] = L"1.1.0";
 std::atomic<bool> g_stop{false};
 
 std::wstring ModuleDir(HMODULE self) {
@@ -57,23 +61,24 @@ HWND FindGameWindow() {
     return ctx.best;
 }
 
-// Inventory view over the meat pointers configured in the ini.
-class GameInventory : public MeatInventory {
-public:
-    explicit GameInventory(const Config* cfg) : cfg_(cfg) {}
-    int MeatTypes() const override { return (int)cfg_->meats.size(); }
-    std::optional<int> Count(int i) override {
-        auto v = ReadValue(cfg_->meats[i].count, cfg_->meats[i].type);
-        if (!v || *v < 0 || *v > 100000) return std::nullopt;  // garbage = pointer not valid right now
-        return (int)std::lround(*v);
+// Native access when this game build matches the known signatures, otherwise
+// the Cheat Engine pointer paths of the ini.
+std::unique_ptr<GameAccess> CreateGameAccess(const Config& cfg) {
+    if (cfg.gameMode == GameMode::Auto) {
+        std::vector<std::wstring> lines;
+        NativeFns fns;
+        bool ok = ResolveNativeFns(reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr)), &fns, &lines);
+        for (const auto& l : lines) Log(L"%s", l.c_str());
+        if (ok) {
+            Log(L"Game access: native (health and meat found automatically, no Cheat Engine needed)");
+            return std::make_unique<NativeGame>(fns, cfg);
+        }
+        Log(L"Game access: this game version does not match; falling back to the ini pointer paths");
+    } else {
+        Log(L"Game access: pointer paths ([Game] Mode = pointers)");
     }
-    bool SetCount(int i, int value) override {
-        return WriteValue(cfg_->meats[i].count, cfg_->meats[i].type, value);
-    }
-
-private:
-    const Config* cfg_;
-};
+    return std::make_unique<PointerGame>(cfg);
+}
 
 class KeyEdge {
 public:
@@ -94,13 +99,13 @@ public:
         : dir_(ModuleDir(self)),
           registry_(dir_ + L"\\HungerMod_state.ini"),
           model_(cfg_),
-          crafter_(cfg_),
-          inventory_(&cfg_) {}
+          crafter_(cfg_) {}
 
     void Run() {
         LogOpen(dir_ + L"\\HungerMod.log");
         Log(L"HungerMod %s starting (folder %s)", kVersion, dir_.c_str());
         LoadConfig();
+        access_ = CreateGameAccess(cfg_);
         model_.SetValue(cfg_.startHunger);
         if (registry_.Load()) Log(L"State loaded from HungerMod_state.ini");
 
@@ -141,8 +146,11 @@ private:
         model_.SetConfig(cfg_);
         crafter_.SetConfig(cfg_);
         detector_.Reset();
-        Log(L"Config: %.2f h to empty, health pointer %s, %zu meat pointer(s), craft key 0x%02X",
-            cfg_.hoursToEmpty, cfg_.health.configured ? L"set" : L"NOT SET", cfg_.meats.size(), cfg_.craftKey);
+        if (access_) access_->SetConfig(cfg_);
+        Log(L"Config: %.2f h to empty, mode %s, %zu native meat item(s), health pointer %s, %zu meat pointer(s), "
+            L"craft key 0x%02X",
+            cfg_.hoursToEmpty, cfg_.gameMode == GameMode::Auto ? L"auto" : L"pointers", cfg_.meatItems.size(),
+            cfg_.health.configured ? L"set" : L"not set", cfg_.meats.size(), cfg_.craftKey);
     }
 
     void Tick(double dt) {
@@ -160,21 +168,16 @@ private:
         if (toggleKey_.Pressed(cfg_.toggleHudKey, focused)) hudHidden_ = !hudHidden_;
 
         // ---- health ----
-        std::optional<double> hp;
-        if (cfg_.health.configured) hp = ReadValue(cfg_.health, cfg_.healthType);
-        if (hp && (*hp < 0 || *hp > 1e6)) hp.reset();
-        double maxHp = 0;
-        if (cfg_.maxHealth.configured) {
-            auto m = ReadValue(cfg_.maxHealth, cfg_.maxHealthType);
-            if (m && *m > 0 && *m < 1e6) maxHp = *m;
-        }
+        access_->Poll(dt);
+        std::optional<double> hp = access_->Health();
+        double maxHp = access_->MaxHealth().value_or(0.0);
         if (hp && maxHp <= 0) {
-            // No max-health pointer: learn it from the highest health seen while uncapped.
+            // No max-health source: learn it from the highest health seen while uncapped.
             if (DebuffsFor(model_.Value(), cfg_).maxHealthFraction >= 1.0 && !awaitingRespawn_)
                 registry_.UpdateObservedMaxHealth(*hp);
             maxHp = registry_.ObservedMaxHealth();
         }
-        bool inGame = cfg_.health.configured ? hp.has_value() : true;
+        bool inGame = access_->InGame();
 
         HandleSaveEvents();
 
@@ -188,7 +191,7 @@ private:
         DebuffState debuffs = DebuffsFor(model_.Value(), cfg_);
         if (hp && maxHp > 0 && !awaitingRespawn_) {
             HealthAdjustment adj = ApplyDebuffs(*hp, maxHp, debuffs, dt, cfg_.drainFloorFraction);
-            if (adj.write) WriteValue(cfg_.health, cfg_.healthType, adj.health);
+            if (adj.write) access_->LowerHealthTo(adj.health);
         }
         HandleDeath(hp, maxHp);
 
@@ -231,11 +234,11 @@ private:
 
     void HandleCrafting(double dt, bool focused) {
         bool held = focused && cfg_.craftKey && (GetAsyncKeyState(cfg_.craftKey) & 0x8000);
-        if (cfg_.meats.empty() && held && !warnedNoMeat_) {
-            Log(L"Crafting: no [Meat1] Count pointer configured; see README to find it with Cheat Engine");
+        if (!access_->MeatSupported() && held && !warnedNoMeat_) {
+            Log(L"Crafting: no meat source (native mode unavailable and no [Meat1] Count pointer)");
             warnedNoMeat_ = true;
         }
-        CraftEvent ev = crafter_.Update(held, model_.Value() + model_.Pending(), dt, inventory_);
+        CraftEvent ev = crafter_.Update(held, model_.Value() + model_.Pending(), dt, *access_);
         switch (ev.result) {
             case CraftResult::Crafted: {
                 for (size_t i = 0; i < ev.consumed.size(); ++i) detector_.ExpectDecrease((int)i, ev.consumed[i]);
@@ -247,7 +250,7 @@ private:
             }
             case CraftResult::RecipeChanged: recipeTimer_ = 3.0; break;
             case CraftResult::NotEnoughMeat:
-                Toast(cfg_.meats.empty() ? L"MEAT NOT CONFIGURED (SEE INI)" : L"NOT ENOUGH MEAT", true);
+                Toast(access_->MeatSupported() ? L"NOT ENOUGH MEAT" : L"MEAT NOT CONFIGURED (SEE INI)", true);
                 break;
             case CraftResult::Full: Toast(L"NOT HUNGRY", true); break;
             case CraftResult::WriteFailed: Toast(L"CRAFTING FAILED", true); Log(L"Crafting: writing meat count failed"); break;
@@ -259,9 +262,9 @@ private:
     }
 
     void HandleGameMeatUse(double dt) {
-        if (cfg_.meats.empty()) return;
-        std::vector<std::optional<int>> counts(cfg_.meats.size());
-        for (int i = 0; i < (int)counts.size(); ++i) counts[i] = inventory_.Count(i);
+        if (!access_->MeatSupported()) return;
+        std::vector<std::optional<int>> counts(access_->MeatTypes());
+        for (int i = 0; i < (int)counts.size(); ++i) counts[i] = access_->Count(i);
         totalMeat_ = 0;
         bool known = false;
         for (auto& c : counts)
@@ -282,8 +285,8 @@ private:
             if (awaitingRespawn_ && !model_.IsEmpty()) awaitingRespawn_ = false;
             return;
         }
-        if (!cfg_.health.configured) {
-            if (!warnedNoHealth_) Log(L"Hunger reached 0 but [Game] Health is not set: cannot kill Aloy");
+        if (!access_->HealthSupported()) {
+            if (!warnedNoHealth_) Log(L"Hunger reached 0 but health is unavailable (no native access, no [Game] Health)");
             warnedNoHealth_ = true;
             return;
         }
@@ -295,7 +298,7 @@ private:
         }
         if (deathTimer_ < cfg_.deathHoldSeconds) {
             deathTimer_ += 1.0 / 30.0;
-            if (hp && *hp > 0) WriteValue(cfg_.health, cfg_.healthType, 0.0);
+            if (hp && *hp > 0) access_->LowerHealthTo(0.0);
             return;
         }
         // Respawned without a detected save load (e.g. checkpoint in memory).
@@ -340,16 +343,17 @@ private:
         if (debuffs.vignette) f.vignetteAlpha = (float)(0.55 + 0.45 * std::sin(time_ * 2.2));
         if (debug_) {
             wchar_t buf[256];
-            if (cfg_.health.configured)
+            h.debugLines.push_back(access_->Status());
+            if (access_->HealthSupported())
                 swprintf_s(buf, L"Health: %s / %.1f   cap %d%%   %s", hp ? std::to_wstring(*hp).substr(0, 8).c_str() : L"(unreadable)",
                            maxHp, (int)std::lround(debuffs.maxHealthFraction * 100), awaitingRespawn_ ? L"DEAD" : L"");
             else
-                swprintf_s(buf, L"Health: pointer not set ([Game] Health)");
+                swprintf_s(buf, L"Health: unavailable (no native access, [Game] Health not set)");
             h.debugLines.push_back(buf);
-            if (cfg_.meats.empty()) h.debugLines.push_back(L"Meat: no pointers ([Meat1] Count)");
-            for (int i = 0; i < (int)cfg_.meats.size(); ++i) {
-                auto c = inventory_.Count(i);
-                swprintf_s(buf, L"Meat%d '%s': %s", i + 1, cfg_.meats[i].name.c_str(),
+            if (!access_->MeatSupported()) h.debugLines.push_back(L"Meat: no source");
+            for (int i = 0; i < access_->MeatTypes(); ++i) {
+                auto c = access_->Count(i);
+                swprintf_s(buf, L"Meat%d '%s': %s", i + 1, access_->MeatName(i).c_str(),
                            c ? std::to_wstring(*c).c_str() : L"(unreadable)");
                 h.debugLines.push_back(buf);
             }
@@ -371,7 +375,7 @@ private:
     HungerModel model_;
     RationCrafter crafter_;
     MeatUseDetector detector_;
-    GameInventory inventory_;
+    std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;
     KeyEdge reloadKey_, debugKey_, toggleKey_;

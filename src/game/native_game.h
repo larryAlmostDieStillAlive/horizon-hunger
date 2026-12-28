@@ -1,0 +1,120 @@
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "game/game_access.h"
+
+namespace hunger {
+
+constexpr int kMaxNativeMeats = 8;
+
+// Structure offsets of the game (Decima engine, HFW PC). Facts from public
+// reverse-engineering research, checked against game version 1.0.37.0.
+namespace hfw {
+constexpr size_t kPlayerEntity = 0x48;              // Player::m_Entity
+constexpr size_t kEntityComponentCount = 0xA0;      // EntityComponentContainer: Array { int len; int max; T* data; }
+constexpr size_t kEntityComponentData = 0xA8;
+constexpr size_t kEntityLock = 0x298;               // Entity::m_EntityAccessMutex (CRITICAL_SECTION)
+constexpr size_t kRttiKind = 0x4;                   // RTTI::m_Type, 4 = compound
+constexpr size_t kRttiCompoundName = 0x40;          // RTTICompound::m_TypeName
+constexpr size_t kInventoryItems = 0x60;            // Inventory::m_Items HashMap { Assoc* data; int num; int cap; }
+constexpr size_t kAssocSize = 32;                   // { GGUUID key; Item* value; int hash; }
+constexpr size_t kAssocValue = 16;
+constexpr size_t kAssocHash = 24;
+constexpr size_t kItemRefCount = 0x18;              // RTTIRefObject::m_FlagsAndRefCount
+constexpr size_t kItemResource = 0x48;              // InventoryItem::m_EntityResource (StreamingRef)
+constexpr size_t kItemAmount = 0x50;                // InventoryItem::m_Amount (uint32)
+constexpr size_t kLocatorUuid = 0x10;               // StreamingRef proxy -> LocatorData -> m_UUID
+constexpr size_t kJobRefCount = 0x38;               // JobHeaderCPU::m_RefCount (int16)
+}  // namespace hfw
+
+// Game functions found by signature. Exposed so tests can supply fakes.
+struct NativeFns {
+    void* (*getLocalPlayer)(int index) = nullptr;
+    float (*getHealth)(void* entity) = nullptr;
+    float (*getMaxHealth)(void* entity) = nullptr;
+    void (*setHealth)(void* entity, float value) = nullptr;
+    // Inventory::RemoveItem(this, Ref<InventoryItem> by value, amount, EInventoryItemRemoveType, showMessage).
+    // MSVC passes the Ref as a pointer to a temporary that the callee releases.
+    uint32_t (*removeItem)(void* inventory, void** itemRef, uint32_t amount, uint8_t removeType,
+                           bool showMessage) = nullptr;
+    // JobHeaderCPU factory; returns the job in *out (which must start as nullptr).
+    void** (*createJob)(void** out, void* a, void* b, void* userData, void (*callback)(void*)) = nullptr;
+    void (*submitJob)(void* queue, void* job) = nullptr;
+    void* jobQueue = nullptr;
+};
+
+// Scans the code section of a mapped PE image (the running game, or the exe
+// mapped as an image in tests). Every step is reported in `log`.
+bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std::wstring>* log);
+
+struct JobRequest {
+    float lowerHealthTo = -1.0f;  // < 0: leave health alone
+    int meatTypes = 0;
+    uint8_t meatIds[kMaxNativeMeats][16] = {};
+    uint32_t remove[kMaxNativeMeats] = {};
+    bool showMessage = true;
+};
+
+struct JobResult {
+    bool ran = false;
+    bool faulted = false;
+    DWORD faultCode = 0;
+    bool playerPresent = false;
+    bool inventoryFound = false;
+    float health = 0, maxHealth = 0;
+    int counts[kMaxNativeMeats] = {};
+    uint32_t removed[kMaxNativeMeats] = {};
+};
+
+// The work done on a game job thread: read the player, apply requests.
+// Guarded with SEH: a bad pointer reports faulted=true instead of crashing.
+void RunGameJob(const NativeFns& fns, const JobRequest& request, JobResult* result);
+
+struct NativeChannel;
+
+class NativeGame : public GameAccess {
+public:
+    NativeGame(const NativeFns& fns, const Config& config);
+
+    const wchar_t* Name() const override { return L"native"; }
+    void SetConfig(const Config& config) override;
+    void Poll(double dt) override;
+
+    bool HealthSupported() const override { return true; }
+    bool InGame() const override;
+    std::optional<double> Health() override;
+    std::optional<double> MaxHealth() override;
+    bool LowerHealthTo(double value) override;
+
+    bool MeatSupported() const override { return !cfg_.meatItems.empty(); }
+    std::wstring MeatName(int index) const override { return cfg_.meatItems[index].name; }
+    std::wstring Status() const override;
+
+    int MeatTypes() const override { return (int)cfg_.meatItems.size(); }
+    std::optional<int> Count(int index) override;
+    bool SetCount(int index, int value) override;
+
+private:
+    void Submit();
+    bool Fresh() const { return haveSnapshot_ && snapshotAge_ < 1.5; }
+
+    Config cfg_;
+    NativeChannel* channel_;  // shared with game job threads; never freed (jobs may outlive us)
+    JobResult snapshot_;
+    bool haveSnapshot_ = false;
+    double snapshotAge_ = 0;
+    double sinceSubmit_ = 0;
+    double inFlightFor_ = 0;
+    uint64_t seenSeq_ = 0;
+    float queuedLowerHealth_ = -1.0f;
+    uint32_t queuedRemove_[kMaxNativeMeats] = {};
+    uint32_t inFlightRemove_[kMaxNativeMeats] = {};
+    bool warnedStuck_ = false, warnedFault_ = false, warnedNoInventory_ = false, loggedPlayer_ = false;
+};
+
+}  // namespace hunger

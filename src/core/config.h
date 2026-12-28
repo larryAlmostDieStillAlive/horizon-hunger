@@ -17,6 +17,20 @@ struct PointerChain {
     bool configured = false;        // false when the ini value was empty
 };
 
+// How the mod talks to the game.
+//   Auto     = find the game's own functions by code signature (no Cheat Engine);
+//              fall back to Pointers when this game version does not match.
+//   Pointers = Cheat Engine pointer paths from the ini.
+enum class GameMode { Auto, Pointers };
+
+// An inventory item resource identified by its UUID (native mode).
+struct ItemId {
+    std::wstring name;
+    uint8_t guid[16] = {};  // in-memory GUID byte order
+};
+
+std::vector<ItemId> DefaultMeatItems();
+
 struct MeatConfig {
     std::wstring name;
     PointerChain count;
@@ -90,6 +104,8 @@ struct Config {
     };
 
     // [Game]
+    GameMode gameMode = GameMode::Auto;
+    std::vector<ItemId> meatItems = DefaultMeatItems();  // native mode, spent in this order
     PointerChain health;
     ValueType healthType = ValueType::Float;
     PointerChain maxHealth;
@@ -128,6 +144,11 @@ bool ParsePointerChain(const std::wstring& text, PointerChain* out);
 bool ParseKey(const std::wstring& text, int* vk);
 bool ParseColor(const std::wstring& text, Rgba* out);
 bool ParseValueType(const std::wstring& text, ValueType* out);
+bool ParseGameMode(const std::wstring& text, GameMode* out);
+// "F570080D-4FAA-D04C-BCA9-97BD25D51B60" -> in-memory GUID bytes.
+bool ParseGuid(const std::wstring& text, uint8_t out[16]);
+// "UUID:Name, UUID:Name" (name optional). Empty text = empty list.
+bool ParseItemList(const std::wstring& text, std::vector<ItemId>* out);
 
 std::wstring ReadTextFileUtf8(const std::wstring& path, bool* ok);
 

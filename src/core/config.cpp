@@ -263,6 +263,73 @@ bool ParseValueType(const std::wstring& text, ValueType* out) {
     return false;
 }
 
+bool ParseGameMode(const std::wstring& text, GameMode* out) {
+    std::wstring t = Lower(Trim(text));
+    if (t == L"auto" || t == L"native") { *out = GameMode::Auto; return true; }
+    if (t == L"pointers" || t == L"pointer") { *out = GameMode::Pointers; return true; }
+    return false;
+}
+
+bool ParseGuid(const std::wstring& text, uint8_t out[16]) {
+    std::wstring t = Trim(text);
+    if (t.size() == 38 && t.front() == L'{' && t.back() == L'}') t = t.substr(1, 36);
+    if (t.size() != 36 || t[8] != L'-' || t[13] != L'-' || t[18] != L'-' || t[23] != L'-') return false;
+    std::wstring hex;
+    for (wchar_t c : t)
+        if (c != L'-') hex += c;
+    if (hex.size() != 32) return false;
+    uint8_t text_order[16];
+    for (int i = 0; i < 16; ++i) {
+        unsigned v = 0;
+        for (int k = 0; k < 2; ++k) {
+            wchar_t c = hex[i * 2 + k];
+            unsigned d;
+            if (c >= L'0' && c <= L'9') d = c - L'0';
+            else if (c >= L'a' && c <= L'f') d = c - L'a' + 10;
+            else if (c >= L'A' && c <= L'F') d = c - L'A' + 10;
+            else return false;
+            v = v * 16 + d;
+        }
+        text_order[i] = (uint8_t)v;
+    }
+    // Windows GUID layout: the first three groups are little-endian.
+    static const int order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    for (int i = 0; i < 16; ++i) out[i] = text_order[order[i]];
+    return true;
+}
+
+bool ParseItemList(const std::wstring& text, std::vector<ItemId>* out) {
+    std::vector<ItemId> items;
+    std::wstring rest = text;
+    while (true) {
+        size_t comma = rest.find(L',');
+        std::wstring entry = Trim(rest.substr(0, comma));
+        if (!entry.empty()) {
+            ItemId id;
+            size_t colon = entry.find(L':');
+            std::wstring guid = Trim(entry.substr(0, colon));
+            id.name = colon == std::wstring::npos ? guid : Trim(entry.substr(colon + 1));
+            if (!ParseGuid(guid, id.guid)) return false;
+            items.push_back(id);
+        }
+        if (comma == std::wstring::npos) break;
+        rest = rest.substr(comma + 1);
+    }
+    *out = std::move(items);
+    return true;
+}
+
+std::vector<ItemId> DefaultMeatItems() {
+    // Cheapest first: Rich Meat is spent last.
+    std::vector<ItemId> items;
+    ParseItemList(L"F570080D-4FAA-D04C-BCA9-97BD25D51B60:Wild Meat,"
+                  L"5A4CFD6B-DA47-724E-B368-85013707837B:Bird Meat,"
+                  L"252A48F6-5DE5-354D-8E72-58BF2A01DFB0:Desert Reptile Meat,"
+                  L"A54BDFD1-0866-9A4B-AA08-0AF11E1A6C96:Rich Meat",
+                  &items);
+    return items;
+}
+
 std::vector<std::wstring> ValidateRecipes(const std::vector<RecipeConfig>& recipes) {
     std::vector<std::wstring> out;
     const RecipeConfig* prev = nullptr;
@@ -323,6 +390,13 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     bool anyRecipe = std::any_of(c.recipes.begin(), c.recipes.end(), [](const RecipeConfig& x) { return x.enabled; });
     if (!anyRecipe) r.Warn(L"[Recipe*] all recipes are disabled: crafting is off");
 
+    r.Get(L"game", L"mode", &c.gameMode, ParseGameMode);
+    if (const std::wstring* raw = r.Raw(L"game", L"meatitems"); raw && !raw->empty()) {
+        std::vector<ItemId> items;
+        if (!ParseItemList(*raw, &items)) r.Warn(L"[Game] MeatItems: invalid list '" + *raw + L"'");
+        else if (items.size() > 8) r.Warn(L"[Game] MeatItems: at most 8 items");
+        else c.meatItems = items;
+    }
     r.Pointer(L"game", L"health", &c.health);
     r.Type(L"game", L"healthtype", &c.healthType);
     r.Pointer(L"game", L"maxhealth", &c.maxHealth);

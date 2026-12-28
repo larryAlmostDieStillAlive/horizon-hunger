@@ -82,12 +82,15 @@ int wmain() {
     bool meatSeen = log.find("Game used 2 meat") != std::string::npos;
     bool saved = state.find("quicksave0.dat") != std::string::npos;
     bool starvedLogged = log.find("Starved") != std::string::npos;
+    // This host has none of the game's code: auto mode must fall back to the ini pointers.
+    bool fellBack = log.find("falling back to the ini pointer paths") != std::string::npos;
 
+    std::printf("%s unknown game build falls back to pointer mode\n", fellBack ? "PASS" : "FAIL");
     std::printf("%s health capped by hunger debuffs (min %.1f)\n", capped ? "PASS" : "FAIL", minHealth);
     std::printf("%s starvation set health to 0\n", dead && starvedLogged ? "PASS" : "FAIL");
     std::printf("%s game meat use detected\n", meatSeen ? "PASS" : "FAIL");
     std::printf("%s save recorded in state file\n", saved ? "PASS" : "FAIL");
-    bool ok = forwarded && capped && dead && starvedLogged && meatSeen && saved;
+    bool ok = forwarded && fellBack && capped && dead && starvedLogged && meatSeen && saved;
     std::fflush(stdout);
     ExitProcess(ok ? 0 : 1);  // never FreeLibrary: the mod thread is still running
 }

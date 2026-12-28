@@ -31,12 +31,15 @@ add_library(hunger_core STATIC
     src/core/config.cpp
     src/core/hunger.cpp
     src/core/crafting.cpp
-    src/core/save_registry.cpp)
+    src/core/save_registry.cpp
+    src/core/signature.cpp)
 target_include_directories(hunger_core PUBLIC src)
 
 add_library(hunger_game STATIC
     src/game/log.cpp
     src/game/memory.cpp
+    src/game/native_game.cpp
+    src/game/pointer_game.cpp
     src/game/save_monitor.cpp)
 target_link_libraries(hunger_game PUBLIC hunger_core minhook_static shell32 ole32)
 
@@ -60,6 +63,13 @@ target_compile_definitions(hunger_tests PRIVATE HUNGERMOD_SOURCE_DIR=L"${CMAKE_S
 add_executable(save_monitor_tests tests/save_monitor_tests.cpp)
 target_link_libraries(save_monitor_tests PRIVATE hunger_game)
 
+# Native backend: job logic against fake engine structures, and signature
+# resolution against the real game exe when it is next to the repo (else skipped).
+add_executable(native_tests tests/native_tests.cpp)
+target_link_libraries(native_tests PRIVATE hunger_game)
+set(HFW_EXE "${CMAKE_SOURCE_DIR}/../HorizonForbiddenWest.exe" CACHE FILEPATH "Game exe for signature tests")
+target_compile_definitions(native_tests PRIVATE HFW_EXE_PATH=L"${HFW_EXE}")
+
 # End-to-end host that pretends to be the game (runs in its own folder).
 add_executable(fake_game tests/fake_game.cpp)
 set_target_properties(fake_game PROPERTIES OUTPUT_NAME HorizonForbiddenWest
@@ -79,4 +89,5 @@ add_custom_command(TARGET fake_game POST_BUILD
 enable_testing()
 add_test(NAME hunger_tests COMMAND hunger_tests)
 add_test(NAME save_monitor_tests COMMAND save_monitor_tests)
+add_test(NAME native_tests COMMAND native_tests)
 add_test(NAME e2e_fake_game COMMAND fake_game WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/e2e)

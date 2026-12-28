@@ -1,0 +1,415 @@
+// Native backend tests.
+//  1. RunGameJob against fake engine structures laid out with the real offsets.
+//  2. NativeGame request/response flow through a fake job system.
+//  3. Signature resolution against the real game exe (skipped when absent).
+#include <windows.h>
+
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include "core/config.h"
+#include "game/native_game.h"
+#include "test_main.h"
+
+using namespace hunger;
+
+namespace {
+
+// ---------- fake engine ----------
+
+template <size_t N>
+struct alignas(8) Blob {
+    uint8_t b[N] = {};
+    template <typename T>
+    void Put(size_t off, T v) { std::memcpy(b + off, &v, sizeof(T)); }
+    template <typename T>
+    T Get(size_t off) const { T v; std::memcpy(&v, b + off, sizeof(T)); return v; }
+};
+
+constexpr size_t kFakeRttiSlot = 0x20;  // where fake components keep their RTTI pointer
+
+const uint8_t* FakeGetRtti(void* self) { return static_cast<Blob<0x80>*>(self)->Get<const uint8_t*>(kFakeRttiSlot); }
+void* g_vtable[3] = {reinterpret_cast<void*>(&FakeGetRtti), nullptr, nullptr};
+
+struct FakeItem {
+    Blob<0xC0> item;
+    Blob<0x30> locator;
+    void* proxy = nullptr;  // StreamingRefProxy: first field points to the locator
+};
+
+struct FakeWorld {
+    Blob<0x128> player;
+    Blob<0x300> entity;
+    Blob<0x80> otherComp, inventory;
+    Blob<0x48> otherRtti, inventoryRtti;
+    void* components[2] = {};
+    Blob<32 * 4> assoc;
+    FakeItem wild, bird, junk;
+
+    float health = 80, maxHealth = 100;
+    int setHealthCalls = 0;
+    struct Removal { void* inventory; void* item; uint32_t amount; uint8_t type; bool show; };
+    std::vector<Removal> removals;
+
+    FakeWorld() {
+        player.Put<void*>(hfw::kPlayerEntity, entity.b);
+        InitializeCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(entity.b + hfw::kEntityLock));
+
+        otherRtti.b[hfw::kRttiKind] = 4;
+        otherRtti.Put<const char*>(hfw::kRttiCompoundName, "Mover");
+        inventoryRtti.b[hfw::kRttiKind] = 4;
+        inventoryRtti.Put<const char*>(hfw::kRttiCompoundName, "Inventory");
+        for (auto* c : {&otherComp, &inventory}) c->Put<void*>(0, g_vtable);
+        otherComp.Put<const uint8_t*>(kFakeRttiSlot, otherRtti.b);
+        inventory.Put<const uint8_t*>(kFakeRttiSlot, inventoryRtti.b);
+        components[0] = otherComp.b;
+        components[1] = inventory.b;
+        entity.Put<int>(hfw::kEntityComponentCount, 2);
+        entity.Put<void**>(hfw::kEntityComponentData, components);
+
+        uint8_t wildId[16], birdId[16], junkId[16];
+        ParseGuid(L"F570080D-4FAA-D04C-BCA9-97BD25D51B60", wildId);
+        ParseGuid(L"5A4CFD6B-DA47-724E-B368-85013707837B", birdId);
+        ParseGuid(L"11111111-2222-3333-4444-555555555555", junkId);
+        MakeItem(&wild, wildId, 7);
+        MakeItem(&bird, birdId, 3);
+        MakeItem(&junk, junkId, 40);
+        // slot 0 empty; slot 1 wild (key = id); slot 2 junk; slot 3 bird (key differs, locator matches)
+        uint8_t otherKey[16];
+        std::memset(otherKey, 0xAB, 16);
+        Slot(1, wildId, &wild);
+        Slot(2, junkId, &junk);
+        Slot(3, otherKey, &bird);
+        inventory.Put<const uint8_t*>(hfw::kInventoryItems, assoc.b);
+        inventory.Put<int>(hfw::kInventoryItems + 8, 3);
+        inventory.Put<int>(hfw::kInventoryItems + 12, 4);
+    }
+    ~FakeWorld() { DeleteCriticalSection(reinterpret_cast<CRITICAL_SECTION*>(entity.b + hfw::kEntityLock)); }
+
+    void MakeItem(FakeItem* it, const uint8_t id[16], uint32_t amount) {
+        std::memcpy(it->locator.b + hfw::kLocatorUuid, id, 16);
+        it->proxy = it->locator.b;
+        it->item.Put<void*>(hfw::kItemResource, &it->proxy);
+        it->item.Put<uint32_t>(hfw::kItemAmount, amount);
+        it->item.Put<uint32_t>(hfw::kItemRefCount, 1);
+    }
+    void Slot(int i, const uint8_t key[16], FakeItem* it) {
+        std::memcpy(assoc.b + i * 32, key, 16);
+        assoc.Put<void*>(i * 32 + hfw::kAssocValue, it->item.b);
+        assoc.Put<int>(i * 32 + hfw::kAssocHash, 0x1234 + i);
+    }
+};
+
+FakeWorld* g_world = nullptr;
+void* g_playerOverride = nullptr;
+bool g_noPlayer = false;
+
+void* FakeGetLocalPlayer(int) {
+    if (g_noPlayer) return nullptr;
+    return g_playerOverride ? g_playerOverride : g_world->player.b;
+}
+float FakeGetHealth(void*) { return g_world->health; }
+float FakeGetMaxHealth(void*) { return g_world->maxHealth; }
+void FakeSetHealth(void* entity, float v) {
+    CHECK(entity == g_world->entity.b);
+    g_world->health = v;
+    ++g_world->setHealthCalls;
+}
+uint32_t FakeRemoveItem(void* inventory, void** ref, uint32_t amount, uint8_t type, bool show) {
+    auto* item = static_cast<uint8_t*>(*ref);
+    g_world->removals.push_back({inventory, item, amount, type, show});
+    uint32_t have;
+    std::memcpy(&have, item + hfw::kItemAmount, 4);
+    have -= amount;
+    std::memcpy(item + hfw::kItemAmount, &have, 4);
+    uint32_t refs;  // the callee releases the by-value Ref
+    std::memcpy(&refs, item + hfw::kItemRefCount, 4);
+    --refs;
+    std::memcpy(item + hfw::kItemRefCount, &refs, 4);
+    return amount;
+}
+
+// ---------- fake job system ----------
+
+struct FakeJob {
+    Blob<0x60> mem;
+    void* userData = nullptr;
+    void (*callback)(void*) = nullptr;
+    bool destroyed = false;
+};
+std::vector<FakeJob*> g_jobs, g_queue;
+int g_queueTag = 0;
+void FakeDestroy(void* self) {
+    for (FakeJob* j : g_jobs)
+        if (j->mem.b == self) j->destroyed = true;
+}
+void* g_jobVtable[3] = {nullptr, nullptr, reinterpret_cast<void*>(&FakeDestroy)};
+
+short Refs(FakeJob* j) { return j->mem.Get<short>(hfw::kJobRefCount); }
+
+void** FakeCreateJob(void** out, void* a, void* b, void* userData, void (*cb)(void*)) {
+    CHECK(*out == nullptr && a == nullptr && b == nullptr);
+    auto* j = new FakeJob;
+    j->mem.Put<void*>(0, g_jobVtable);
+    j->mem.Put<short>(hfw::kJobRefCount, 1);
+    j->userData = userData;
+    j->callback = cb;
+    g_jobs.push_back(j);
+    *out = j->mem.b;
+    return out;
+}
+void FakeSubmitJob(void* queue, void* job) {
+    CHECK(queue == &g_queueTag);
+    for (FakeJob* j : g_jobs)
+        if (j->mem.b == job) {
+            j->mem.Put<short>(hfw::kJobRefCount, (short)(Refs(j) + 1));
+            g_queue.push_back(j);
+        }
+}
+void RunQueuedJobs() {
+    auto q = g_queue;
+    g_queue.clear();
+    for (FakeJob* j : q) {
+        j->callback(j->userData);
+        short r = (short)(Refs(j) - 1);
+        j->mem.Put<short>(hfw::kJobRefCount, r);
+        if (r == 0) FakeDestroy(j->mem.b);
+    }
+}
+
+NativeFns FakeFns() {
+    NativeFns f;
+    f.getLocalPlayer = &FakeGetLocalPlayer;
+    f.getHealth = &FakeGetHealth;
+    f.getMaxHealth = &FakeGetMaxHealth;
+    f.setHealth = &FakeSetHealth;
+    f.removeItem = &FakeRemoveItem;
+    f.createJob = &FakeCreateJob;
+    f.submitJob = &FakeSubmitJob;
+    f.jobQueue = &g_queueTag;
+    return f;
+}
+
+JobRequest MeatRequest() {
+    JobRequest r;
+    Config c;
+    r.meatTypes = (int)c.meatItems.size();
+    for (int i = 0; i < r.meatTypes; ++i) std::memcpy(r.meatIds[i], c.meatItems[i].guid, 16);
+    return r;
+}
+
+}  // namespace
+
+// ---------- 1. job body ----------
+
+TEST(job_reads_health_and_meat_counts_from_player_inventory) {
+    FakeWorld w;
+    g_world = &w;
+    JobResult res;
+    RunGameJob(FakeFns(), MeatRequest(), &res);
+    CHECK(res.ran && !res.faulted && res.playerPresent && res.inventoryFound);
+    CHECK_NEAR(res.health, 80, 1e-6);
+    CHECK_NEAR(res.maxHealth, 100, 1e-6);
+    CHECK(res.counts[0] == 7);  // Wild Meat, matched by key
+    CHECK(res.counts[1] == 3);  // Bird Meat, matched by resource locator UUID
+    CHECK(res.counts[2] == 0 && res.counts[3] == 0);  // not owned
+    CHECK(w.setHealthCalls == 0 && w.removals.empty());  // read-only request
+}
+
+TEST(job_lowers_health_only_when_higher) {
+    FakeWorld w;
+    g_world = &w;
+    JobRequest req = MeatRequest();
+    req.lowerHealthTo = 30;
+    JobResult res;
+    RunGameJob(FakeFns(), req, &res);
+    CHECK(w.setHealthCalls == 1);
+    CHECK_NEAR(w.health, 30, 1e-6);
+    CHECK_NEAR(res.health, 30, 1e-6);
+    req.lowerHealthTo = 50;  // above current: never heals
+    RunGameJob(FakeFns(), req, &res);
+    CHECK(w.setHealthCalls == 1);
+    CHECK_NEAR(w.health, 30, 1e-6);
+    req.lowerHealthTo = 0;  // starvation death
+    RunGameJob(FakeFns(), req, &res);
+    CHECK(w.setHealthCalls == 2 && w.health == 0);
+}
+
+TEST(job_removes_meat_with_game_function_and_balanced_refcount) {
+    FakeWorld w;
+    g_world = &w;
+    JobRequest req = MeatRequest();
+    req.remove[0] = 2;
+    req.remove[1] = 10;  // more than owned: capped to 3
+    JobResult res;
+    RunGameJob(FakeFns(), req, &res);
+    CHECK(w.removals.size() == 2);
+    if (w.removals.size() == 2) {
+        CHECK(w.removals[0].inventory == w.inventory.b && w.removals[0].item == w.wild.item.b);
+        CHECK(w.removals[0].amount == 2 && w.removals[0].type == 0 && w.removals[0].show);
+        CHECK(w.removals[1].item == w.bird.item.b && w.removals[1].amount == 3);
+    }
+    CHECK(res.removed[0] == 2 && res.removed[1] == 3);
+    CHECK(res.counts[0] == 5 && res.counts[1] == 0);
+    CHECK(w.wild.item.Get<uint32_t>(hfw::kItemRefCount) == 1);  // AddRef'd for the callee, callee released
+    CHECK(w.bird.item.Get<uint32_t>(hfw::kItemRefCount) == 1);
+    CHECK(w.junk.item.Get<uint32_t>(hfw::kItemAmount) == 40);   // unrelated items untouched
+}
+
+TEST(job_reports_no_player_in_menus) {
+    FakeWorld w;
+    g_world = &w;
+    g_noPlayer = true;
+    JobResult res;
+    RunGameJob(FakeFns(), MeatRequest(), &res);
+    g_noPlayer = false;
+    CHECK(res.ran && !res.faulted && !res.playerPresent && !res.inventoryFound);
+}
+
+TEST(job_survives_bad_pointers_and_releases_entity_lock) {
+    FakeWorld w;
+    g_world = &w;
+    g_playerOverride = reinterpret_cast<void*>(0x10);  // reading +0x48 faults
+    JobResult res;
+    RunGameJob(FakeFns(), MeatRequest(), &res);
+    g_playerOverride = nullptr;
+    CHECK(res.faulted && res.faultCode == EXCEPTION_ACCESS_VIOLATION);
+
+    // Fault while holding the entity lock: the lock must be released.
+    w.entity.Put<void**>(hfw::kEntityComponentData, reinterpret_cast<void**>(0x20));
+    RunGameJob(FakeFns(), MeatRequest(), &res);
+    CHECK(res.faulted);
+    // Critical sections are recursive, so probe from another thread.
+    auto* lock = reinterpret_cast<CRITICAL_SECTION*>(w.entity.b + hfw::kEntityLock);
+    bool free = false;
+    std::thread probe([&] {
+        free = TryEnterCriticalSection(lock) != 0;
+        if (free) LeaveCriticalSection(lock);
+    });
+    probe.join();
+    CHECK(free);
+}
+
+// ---------- 2. NativeGame through the job system ----------
+
+TEST(native_game_snapshots_queues_and_applies_requests_on_job_thread) {
+    FakeWorld w;
+    g_world = &w;
+    Config cfg;
+    NativeGame game(FakeFns(), cfg);
+    CHECK(game.HealthSupported() && game.MeatSupported() && game.MeatTypes() == 4);
+
+    game.Poll(0.1);  // submits the first job
+    CHECK(!game.InGame() && !game.Health());
+    CHECK(g_queue.size() == 1);
+    game.Poll(0.1);  // still in flight: no second job
+    CHECK(g_queue.size() == 1);
+    RunQueuedJobs();
+    game.Poll(0.1);
+    CHECK(game.InGame());
+    CHECK_NEAR(game.Health().value_or(-1), 80, 1e-6);
+    CHECK_NEAR(game.MaxHealth().value_or(-1), 100, 1e-6);
+    CHECK(game.Count(0).value_or(-1) == 7 && game.Count(1).value_or(-1) == 3 && game.Count(3).value_or(-1) == 0);
+
+    // Crafting spends 3 Wild Meat; starving caps health.
+    CHECK(game.SetCount(0, 4));
+    CHECK(game.Count(0).value_or(-1) == 4);  // visible at once (for the crafter and the detector)
+    CHECK(!game.SetCount(1, 9));             // the mod never adds meat
+    CHECK(game.Count(1).value_or(-1) == 3);
+    game.LowerHealthTo(60);
+    game.LowerHealthTo(50);                  // lowest request wins
+    game.LowerHealthTo(70);
+    RunQueuedJobs();                         // job that was submitted by the last Poll (read only)
+    game.Poll(0.1);
+    RunQueuedJobs();                         // job carrying the requests
+    game.Poll(0.1);
+    CHECK(w.removals.size() == 1 && w.removals[0].amount == 3 && w.removals[0].item == w.wild.item.b);
+    CHECK_NEAR(w.health, 50, 1e-6);
+    CHECK(game.Count(0).value_or(-1) == 4);
+    CHECK_NEAR(game.Health().value_or(-1), 50, 1e-6);
+
+    // Requests are sent once.
+    RunQueuedJobs();
+    game.Poll(0.1);
+    RunQueuedJobs();
+    CHECK(w.removals.size() == 1 && w.setHealthCalls == 1);
+
+    for (FakeJob* j : g_jobs) {
+        CHECK(Refs(j) == 0 && j->destroyed);  // every job released exactly once
+        delete j;
+    }
+    g_jobs.clear();
+}
+
+TEST(native_game_is_not_in_game_without_player_or_when_stale) {
+    FakeWorld w;
+    g_world = &w;
+    Config cfg;
+    NativeGame game(FakeFns(), cfg);
+    g_noPlayer = true;
+    game.Poll(0.1);
+    RunQueuedJobs();
+    game.Poll(0.1);
+    g_noPlayer = false;
+    CHECK(!game.InGame() && !game.Health() && !game.Count(0));
+    CHECK(!game.LowerHealthTo(0));
+    RunQueuedJobs();
+    game.Poll(0.1);
+    CHECK(game.InGame());
+    game.Poll(2.0);  // job never runs again: data goes stale
+    CHECK(!game.InGame());
+    RunQueuedJobs();
+    for (FakeJob* j : g_jobs) delete j;
+    g_jobs.clear();
+}
+
+// ---------- 3. signatures ----------
+
+TEST(signatures_do_not_match_a_foreign_exe) {
+    NativeFns f;
+    std::vector<std::wstring> log;
+    CHECK(!ResolveNativeFns(reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr)), &f, &log));
+    CHECK(!log.empty());
+    CHECK(!ResolveNativeFns(nullptr, &f, &log));
+}
+
+TEST(signatures_resolve_on_the_real_game_exe) {
+    HMODULE h = LoadLibraryExW(HFW_EXE_PATH, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!h) {
+        std::printf("    SKIP: game exe not found at %ls\n", HFW_EXE_PATH);
+        return;
+    }
+    auto* base = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(h) & ~(uintptr_t)3);
+    NativeFns f;
+    std::vector<std::wstring> log;
+    bool ok = ResolveNativeFns(base, &f, &log);
+    for (auto& l : log) std::printf("    %ls\n", l.c_str());
+    CHECK(ok);
+    if (ok) {
+        auto rva = [&](const void* p) { return (uintptr_t)p - (uintptr_t)base; };
+        // Addresses found by hand with dumpbin on 1.0.37.0.
+        CHECK(rva((void*)f.getLocalPlayer) == 0x90DB30);
+        CHECK(rva((void*)f.getMaxHealth) == 0x959030);
+        CHECK(rva((void*)f.getHealth) == 0x959070);
+        CHECK(rva((void*)f.setHealth) == 0x9590A0);
+        CHECK(rva((void*)f.createJob) == 0x4F4A00);
+        CHECK(rva((void*)f.submitJob) == 0x218670);
+        CHECK(rva((void*)f.removeItem) == 0x11FC620);
+        CHECK(rva(f.jobQueue) == 0x26AE840);
+    }
+    FreeLibrary(h);
+}
+
+int main() {
+    int failedCases = 0;
+    for (auto& c : t::Registry()) {
+        int before = t::Failures();
+        c.fn();
+        bool ok = t::Failures() == before;
+        if (!ok) ++failedCases;
+        std::printf("%s %s\n", ok ? "[ OK ]" : "[FAIL]", c.name);
+    }
+    std::printf("\n%zu tests, %d failed\n", t::Registry().size(), failedCases);
+    return failedCases == 0 ? 0 : 1;
+}

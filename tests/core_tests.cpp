@@ -7,7 +7,10 @@
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/save_registry.h"
+#include "core/signature.h"
 #include "test_main.h"
+
+#include <cstring>
 
 using namespace hunger;
 
@@ -102,6 +105,12 @@ TEST(shipped_ini_parses_cleanly_and_matches_defaults) {
     CHECK_NEAR(c.starving.drainPerMinute, d.starving.drainPerMinute, 1e-9);
     CHECK(c.starving.vignette && !c.hungry.vignette);
     CHECK(!c.health.configured && c.meats.empty());  // pointers ship empty
+    CHECK(c.gameMode == GameMode::Auto);
+    CHECK(c.meatItems.size() == d.meatItems.size());
+    for (size_t i = 0; i < c.meatItems.size() && i < d.meatItems.size(); ++i) {
+        CHECK(c.meatItems[i].name == d.meatItems[i].name);
+        CHECK(std::memcmp(c.meatItems[i].guid, d.meatItems[i].guid, 16) == 0);
+    }
     CHECK_NEAR(c.hud.posX, d.hud.posX, 1e-9);
     CHECK(c.hud.blocks == d.hud.blocks);
 }
@@ -347,6 +356,83 @@ TEST(save_registry_roundtrip_and_time_check) {
     CHECK(!r.Lookup(L"autosave0.dat", 1000000000ull).has_value());
     CHECK_NEAR(r.ObservedMaxHealth(), 320, 1e-9);
     DeleteFileW(path.c_str());
+}
+
+// ---------- signatures and native-mode config ----------
+
+TEST(pattern_parses_bytes_and_wildcards) {
+    std::vector<int> p;
+    CHECK(ParsePattern("48 8B 0D ? ?? 85", &p));
+    CHECK(p.size() == 6 && p[0] == 0x48 && p[1] == 0x8B && p[3] == -1 && p[4] == -1 && p[5] == 0x85);
+    CHECK(!ParsePattern("", &p));
+    CHECK(!ParsePattern("? ?", &p));      // all wildcards
+    CHECK(!ParsePattern("4 8B", &p));     // not two hex digits
+    CHECK(!ParsePattern("ZZ 8B", &p));
+}
+
+TEST(pattern_finds_all_matches_with_wildcards_and_leading_wildcard) {
+    const uint8_t data[] = {0x00, 0x48, 0x8B, 0x11, 0x90, 0x48, 0x8B, 0x22, 0x90, 0x48, 0x8B};
+    std::vector<int> p;
+    ParsePattern("48 8B ? 90", &p);
+    auto hits = FindPattern(data, sizeof(data), p);
+    CHECK(hits.size() == 2 && hits[0] == 1 && hits[1] == 5);
+    ParsePattern("? 48 8B ? 90", &p);  // anchor is not the first byte
+    hits = FindPattern(data, sizeof(data), p);
+    CHECK(hits.size() == 2 && hits[0] == 0 && hits[1] == 4);
+    ParsePattern("48 8B 33", &p);
+    CHECK(FindPattern(data, sizeof(data), p).empty());
+    ParsePattern("48 8B ? 90", &p);
+    CHECK(FindPattern(data, sizeof(data), p, 1).size() == 1);  // maxHits
+    CHECK(FindPattern(data, 3, p).empty());                    // pattern longer than data
+}
+
+TEST(rip_target_is_relative_to_instruction_end) {
+    // lea rcx, [rip+0x10] at offset 0 (7 bytes) -> target = 7 + 0x10
+    const uint8_t code[] = {0x48, 0x8D, 0x0D, 0x10, 0x00, 0x00, 0x00};
+    CHECK(RipTarget(code, 3, 7) == code + 7 + 0x10);
+    const uint8_t back[] = {0x48, 0x8D, 0x0D, 0xF9, 0xFF, 0xFF, 0xFF};  // -7 -> start of instruction
+    CHECK(RipTarget(back, 3, 7) == back);
+}
+
+TEST(guid_parses_to_windows_memory_order) {
+    uint8_t g[16];
+    CHECK(ParseGuid(L"F570080D-4FAA-D04C-BCA9-97BD25D51B60", g));
+    const uint8_t expect[16] = {0x0D, 0x08, 0x70, 0xF5, 0xAA, 0x4F, 0x4C, 0xD0,
+                                0xBC, 0xA9, 0x97, 0xBD, 0x25, 0xD5, 0x1B, 0x60};
+    CHECK(std::memcmp(g, expect, 16) == 0);
+    uint8_t braces[16];
+    CHECK(ParseGuid(L" {f570080d-4faa-d04c-bca9-97bd25d51b60} ", braces) && std::memcmp(braces, expect, 16) == 0);
+    CHECK(!ParseGuid(L"F570080D4FAAD04CBCA997BD25D51B60", g));
+    CHECK(!ParseGuid(L"F570080D-4FAA-D04C-BCA9-97BD25D51B6X", g));
+}
+
+TEST(item_list_parses_names_and_rejects_bad_ids) {
+    std::vector<ItemId> items;
+    CHECK(ParseItemList(L"F570080D-4FAA-D04C-BCA9-97BD25D51B60:Wild Meat, A54BDFD1-0866-9A4B-AA08-0AF11E1A6C96", &items));
+    CHECK(items.size() == 2 && items[0].name == L"Wild Meat");
+    CHECK(items[1].name == L"A54BDFD1-0866-9A4B-AA08-0AF11E1A6C96");  // no name: the id
+    CHECK(!ParseItemList(L"not-a-guid:Meat", &items));
+    CHECK(items.size() == 2);  // untouched on failure
+}
+
+TEST(default_meat_items_are_the_four_game_meats_cheapest_first) {
+    auto items = DefaultMeatItems();
+    CHECK(items.size() == 4);
+    CHECK(items.size() == 4 && items[0].name == L"Wild Meat" && items[3].name == L"Rich Meat");
+}
+
+TEST(config_reads_game_mode_and_meat_items) {
+    std::vector<std::wstring> w;
+    Config c = ParseConfig(L"[Game]\nMode = pointers\nMeatItems = 5A4CFD6B-DA47-724E-B368-85013707837B:Bird Meat\n", &w);
+    CHECK(w.empty());
+    CHECK(c.gameMode == GameMode::Pointers);
+    CHECK(c.meatItems.size() == 1 && c.meatItems[0].name == L"Bird Meat");
+    Config d = ParseConfig(L"", nullptr);
+    CHECK(d.gameMode == GameMode::Auto && d.meatItems.size() == 4);  // previous behavior: defaults
+    std::vector<std::wstring> w2;
+    Config bad = ParseConfig(L"[Game]\nMode = turbo\nMeatItems = nope\n", &w2);
+    CHECK(w2.size() == 2);
+    CHECK(bad.gameMode == GameMode::Auto && bad.meatItems.size() == 4);  // defaults kept
 }
 
 int main() {
