@@ -301,6 +301,7 @@ TEST(shipped_ini_parses_cleanly_and_matches_defaults) {
 TEST(decays_only_while_active) {
     Config c;
     c.secondsToEmpty = 5 * 3600;
+    c.startHunger = 100.0;  // from a full bar
     HungerModel m(c);
     m.Tick(3600, false);
     CHECK_NEAR(m.Value(), 100.0, 1e-9);
@@ -577,6 +578,14 @@ TEST(game_cooking_feeds_only_in_the_last_blocks_and_never_past_them) {
     Config d = ParseConfig(L"", nullptr);
     CHECK(d.feedOnGameMeatUse && d.gameMeatUseFeedsBelow == 30.0);
     CHECK(ParseConfig(L"[Crafting]\nGameMeatUseFeedsBelow=50\n", nullptr).gameMeatUseFeedsBelow == 50.0);
+}
+
+// A new game (or a save the mod never saw) starts hungry: 20, in the last 3 blocks.
+TEST(new_games_start_at_20_hunger_by_default) {
+    Config d = ParseConfig(L"", nullptr);
+    CHECK(d.startHunger == 20.0);
+    CHECK(HungerModel(d).Value() == 20.0);
+    CHECK(ParseConfig(L"[Hunger]\nStartHunger=100\n", nullptr).startHunger == 100.0);
 }
 
 TEST(detector_ignores_failed_reads) {

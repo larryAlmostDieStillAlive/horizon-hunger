@@ -1,7 +1,7 @@
 # Builds, tests and packs the release zip into dist\.
 # The zip holds only what players need: no source paths, build steps or
 # development notes (checked below; packing fails if any slips in).
-param([string]$Version = '2.0.0')
+param([string]$Version = '2.0.1')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
