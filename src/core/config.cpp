@@ -606,6 +606,27 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     h.blocks = std::clamp(h.blocks, 3, 30);
     h.scale = std::clamp(h.scale, 0.3, 4.0);
 
+    CrampConfig& cr = c.cramps;
+    r.Boolean(L"cramps", L"enabled", &cr.enabled);
+    r.Number(L"cramps", L"strength", &cr.strength);
+    r.Boolean(L"cramps", L"cancelcrouch", &cr.cancelCrouch);
+    r.Number(L"cramps", L"mingapseconds", &cr.minGapSeconds);
+    r.Boolean(L"cramps", L"sickness", &cr.sickness);
+    r.Boolean(L"cramps", L"sicknessoncolorchange", &cr.sicknessOnColorChange);
+    r.Number(L"cramps", L"sicknesseveryminutesyellow", &cr.sickEveryMinutes[0]);
+    r.Number(L"cramps", L"sicknesseveryminutespurple", &cr.sickEveryMinutes[1]);
+    r.Number(L"cramps", L"sicknesseveryminutesred", &cr.sickEveryMinutes[2]);
+    r.Boolean(L"cramps", L"hunger", &cr.hunger);
+    r.Integer(L"cramps", L"hungerlastblocks", &cr.hungerLastBlocks);
+    r.Number(L"cramps", L"hungereveryminutesfirst", &cr.hungerEveryMinutesFirst);
+    r.Number(L"cramps", L"hungereveryminuteslast", &cr.hungerEveryMinutesLast);
+    cr.strength = std::clamp(cr.strength, 0.0, 100.0);
+    cr.minGapSeconds = std::max(0.0, cr.minGapSeconds);
+    for (double& m : cr.sickEveryMinutes) m = std::max(0.1, m);
+    cr.hungerLastBlocks = std::clamp(cr.hungerLastBlocks, 0, 30);
+    cr.hungerEveryMinutesFirst = std::max(0.1, cr.hungerEveryMinutesFirst);
+    cr.hungerEveryMinutesLast = std::max(0.1, cr.hungerEveryMinutesLast);
+
     r.Key(L"keys", L"reloadconfig", &c.reloadKey);
     r.Key(L"keys", L"debug", &c.debugKey);
     r.Key(L"keys", L"togglehud", &c.toggleHudKey);

@@ -5,6 +5,7 @@
 
 #include "core/config.h"
 #include "core/craft_pose.h"
+#include "core/cramps.h"
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/load_gate.h"
@@ -98,7 +99,65 @@ TEST(gamepad_buttons_xbox_and_playstation_names) {
     c.craftKey = 0;
     CHECK(ControlsName(c) == L"RB+Y");
     std::vector<std::wstring> w;
-    CHECK(ParseConfig(L"[Crafting]\nGamepad=Turbo\n", &w).craftPadButtons == 0 && w.size() == 1);
+    CHECK(ParseConfig(L"[Crafting]\nGamepad=Turbo\n", &w).craftPadButtons == 0x0040 && w.size() == 1);
+    CHECK(ParseConfig(L"", nullptr).craftPadButtons == 0x0040);  // default: LS
+    CHECK(ParseConfig(L"[Crafting]\nGamepad=none\n", nullptr).craftPadButtons == 0);
+}
+
+// Pain cramps: Aloy's flinch, from sickness and from the last hunger blocks.
+TEST(sickness_cramps_on_onset_on_every_color_change_and_more_often_when_worse) {
+    Config c;
+    CrampScheduler s;
+    const HudStyle& h = c.hud;  // 10 blocks: 1-3 yellow, 4-7 purple, 8-10 red
+    CHECK(SicknessColorBand(0.0, h) == 0 && SicknessColorBand(30.0, h) == 0);
+    CHECK(SicknessColorBand(30.1, h) == 1 && SicknessColorBand(70.0, h) == 1 && SicknessColorBand(70.1, h) == 2);
+    CHECK(!s.Update(1.0, false, 0, -1, c.cramps));   // healthy
+    CHECK(s.Update(1.0, true, 10, -1, c.cramps));    // caught: always
+    CHECK(!s.Update(1.0, true, 12, -1, c.cramps));
+    double yellow = c.cramps.sickEveryMinutes[0] * 60;
+    CHECK(!s.Update(yellow - 3, true, 12, -1, c.cramps));
+    CHECK(s.Update(3.0, true, 12, -1, c.cramps));    // periodic, yellow
+    CHECK(s.Update(1.0, true, 35, -1, c.cramps));    // yellow -> purple: always (gap ignored)
+    CHECK(s.Update(1.0, true, 75, -1, c.cramps));    // purple -> red: always
+    CHECK(c.cramps.sickEveryMinutes[2] < c.cramps.sickEveryMinutes[1]);
+    CHECK(c.cramps.sickEveryMinutes[1] < c.cramps.sickEveryMinutes[0]);
+    CHECK(c.cramps.minGapSeconds >= 30);
+    CHECK(!s.Update(c.cramps.sickEveryMinutes[2] * 60 - 2, true, 75, -1, c.cramps));
+    CHECK(s.Update(3.0, true, 75, -1, c.cramps));    // periodic, red
+    CHECK(!s.Update(1.0, true, 25, -1, c.cramps));   // cured down to yellow: no cramp
+    CHECK(s.Update(1.0, true, 35, -1, c.cramps));    // purple again: cramp again
+    CrampScheduler loaded;
+    loaded.Sync(true, 75, 1, c.cramps);                 // a save loads already sick and hungry
+    CHECK(!loaded.Update(1.0, true, 75, 1, c.cramps));  // no cramp for that
+    CrampConfig off = c.cramps;
+    off.enabled = false;
+    CrampScheduler s2;
+    CHECK(!s2.Update(1.0, true, 75, 0, off));
+}
+
+TEST(hunger_cramps_only_in_the_last_blocks_and_more_often_near_empty) {
+    Config c;
+    CrampScheduler s;
+    CHECK(HungerBlockFromEnd(5.0, 10) == 0 && HungerBlockFromEnd(25.0, 10) == 2 && HungerBlockFromEnd(35.0, 10) == 3);
+    CHECK(!s.Update(3600.0, false, 0, 3, c.cramps));  // 4th block from the end: never
+    CHECK(s.Update(1.0, false, 0, 2, c.cramps));      // 3 blocks left: always
+    double first = c.cramps.HungerEverySeconds(2), last = c.cramps.HungerEverySeconds(0);
+    CHECK(last < first);
+    CHECK(!s.Update(first - 2, false, 0, 2, c.cramps));
+    CHECK(s.Update(2.0, false, 0, 2, c.cramps));
+    CHECK(!s.Update(last - 1, false, 0, 0, c.cramps));
+    CHECK(s.Update(2.0, false, 0, 0, c.cramps));
+    // Hunger and sickness together still keep the gap between cramps.
+    CrampConfig quick = c.cramps;
+    quick.hungerEveryMinutesFirst = quick.hungerEveryMinutesLast = 0.1;  // 6 s
+    quick.minGapSeconds = 60;
+    CrampScheduler both;
+    CHECK(both.Update(1.0, true, 10, 0, quick));    // onset
+    CHECK(!both.Update(10.0, true, 10, 0, quick));  // hunger due, but too soon after the last cramp
+    CHECK(both.Update(51.0, true, 10, 0, quick));
+    Config p = ParseConfig(L"[Cramps]\nEnabled=false\nStrength=2\nHungerLastBlocks=2\nSicknessEveryMinutesRed=1\n", nullptr);
+    CHECK(!p.cramps.enabled && p.cramps.strength == 2.0 && p.cramps.hungerLastBlocks == 2);
+    CHECK(p.cramps.sickEveryMinutes[2] == 1.0);
 }
 
 TEST(config_reads_values_case_insensitive_with_comments) {

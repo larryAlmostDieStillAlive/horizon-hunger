@@ -100,6 +100,27 @@ struct SicknessConfig {
     };
 };
 
+// [Cramps]: Aloy's pain flinch from sickness and from the last hunger blocks.
+struct CrampConfig {
+    bool enabled = true;
+    double strength = 1.0;              // the game's flinch value
+    bool cancelCrouch = true;           // a cramp stands Aloy up (ends stealth)
+    double minGapSeconds = 60.0;        // between periodic cramps
+    bool sickness = true;
+    bool sicknessOnColorChange = true;  // catching it, yellow -> purple, purple -> red
+    double sickEveryMinutes[3] = {15.0, 6.0, 3.0};  // yellow, purple, red
+    bool hunger = true;
+    int hungerLastBlocks = 3;
+    double hungerEveryMinutesFirst = 8.0;  // in the first of those blocks
+    double hungerEveryMinutesLast = 3.0;   // in the very last block
+    // Seconds between hunger cramps in block romEnd (0 = last), linear in between.
+    double HungerEverySeconds(int fromEnd) const {
+        int span = hungerLastBlocks > 1 ? hungerLastBlocks - 1 : 1;
+        double t = fromEnd >= span ? 1.0 : (double)fromEnd / span;
+        return 60.0 * (hungerEveryMinutesLast + (hungerEveryMinutesFirst - hungerEveryMinutesLast) * t);
+    }
+};
+
 struct HudStyle {
     double posX = 0.024;            // fraction of the game client width (blocks start under the health bar)
     double posY = 0.070;            // fraction of the game client height (just below the health bar)
@@ -141,7 +162,7 @@ struct Config {
     // [Crafting]
     bool craftEnabled = true;
     int craftKey = 0x76;            // F7: tap = next recipe, hold = craft
-    int craftPadButtons = 0;        // XInput button mask, all held together; 0 = no gamepad
+    int craftPadButtons = 0x0040;   // XInput button mask, all held together (default LS); 0 = no gamepad
     double tapMaxSeconds = 0.30;    // shorter presses count as a tap
     double craftHoldSeconds = 2.5;  // hold time after the tap window
     double feedRatePerSecond = 5.0; // queued food fills the bar at this speed, like healing
@@ -183,6 +204,9 @@ struct Config {
 
     // [Meat1..Meat8]
     std::vector<MeatConfig> meats;
+
+    // [Cramps]
+    CrampConfig cramps;
 
     // [Hud]
     HudStyle hud;

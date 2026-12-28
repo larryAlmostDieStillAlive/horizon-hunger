@@ -12,6 +12,7 @@
 #include "core/hunger.h"
 #include "core/save_registry.h"
 #include "core/craft_pose.h"
+#include "core/cramps.h"
 #include "core/load_gate.h"
 #include "core/sickness.h"
 #include <memory>
@@ -236,6 +237,7 @@ private:
 
         HandleCrafting(dt, focused);
         HandleGameMeatUse(dt);
+        HandleCramps(dt, active);
 
         // ---- debuffs + death ----
         DebuffState debuffs = WorstDebuffs(DebuffsFor(model_.Value(), cfg_),
@@ -262,6 +264,22 @@ private:
         visibility_ += std::clamp(wantVisible - visibility_, -dt * 2.0, dt * 4.0);
 
         Publish(focused, inGame, hp, maxHp, debuffs);
+    }
+
+    // Pain cramps: Aloy's flinch; a cramp also stands her up, which breaks stealth.
+    void HandleCramps(double dt, bool active) {
+        cramps_.SetHud(cfg_.hud);
+        int fromEnd = model_.IsEmpty() ? -1 : HungerBlockFromEnd(model_.Value(), cfg_.hud.blocks);
+        if (!active) {
+            cramps_.Sync(sickness_.Sick(), sickness_.Value(), fromEnd, cfg_.cramps);
+            return;
+        }
+        if (!cramps_.Update(dt, sickness_.Sick(), sickness_.Value(), fromEnd, cfg_.cramps)) return;
+        if (!access_->FlinchSupported()) return;
+        access_->RequestFlinch((float)cfg_.cramps.strength);
+        if (cfg_.cramps.cancelCrouch && access_->Crouching().value_or(false)) access_->RequestStance(kStanceStand);
+        Log(L"Cramp: Aloy flinches in pain (sickness %.0f, hunger %.0f)", sickness_.Sick() ? sickness_.Value() : 0.0,
+            model_.Value());
     }
 
     void HandleSaveEvents(bool inGame) {
@@ -572,6 +590,7 @@ private:
     MeatUseDetector detector_;
     DecayGate decayGate_;
     CraftPose pose_;
+    CrampScheduler cramps_;
     std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;

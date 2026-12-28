@@ -19,6 +19,11 @@ right machine part, or it kills her. Both bars are stored per save.
   craft it. A ring fills like the game's own "hold to craft" prompts, and
   letting go early cancels without spending anything. While you hold, Aloy
   crouches, and she stands up when it is done (`CrouchWhileCrafting`).
+- **Pain cramps:** Aloy flinches in pain when she catches a disease, each time
+  the sickness bar turns purple or red, and when hunger reaches its last 3
+  blocks, then every few minutes (more often the worse it gets, always with a
+  pause between cramps). A cramp stands her up if she is crouching, so it
+  breaks stealth. Everything is in `[Cramps]`.
 
   | Recipe | Portions | Hunger | Per portion |
   |---|---|---|---|
@@ -160,8 +165,8 @@ weaken you or spend meat.
 | `F8` | Reload `HungerMod.ini` |
 | `F9` | Debug panel (game access, health, meat, save events) |
 
-**Gamepad:** set `[Crafting] Gamepad` to a button combo held together, e.g.
-`LB+DPadDown` (Xbox names) or `L1+DPadDown` (PlayStation names); the ini lists
+**Gamepad:** `LS` (left stick click) by default. `[Crafting] Gamepad` takes a
+button or a combo held together, e.g. `LB+DPadDown` (Xbox names) or `L1+DPadDown` (PlayStation names); the ini lists
 every button. It works with XInput pads, and with PlayStation pads through
 Steam Input. Tap and hold work exactly like the key.
 
