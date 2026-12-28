@@ -16,16 +16,19 @@ try {
     # Documents ship as plain .txt. The README loses its development section,
     # and links point to the files that sit next to it in the zip.
     . .\tools\md2txt.ps1
-    $docs = [ordered]@{ 'README.md' = 'README.txt'; 'docs\SICKNESS-TABLE.md' = 'SICKNESS-TABLE.txt';
-                        'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.txt' }
+    $docs = [ordered]@{ 'README.md' = 'README.txt'; 'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES.txt' }
     foreach ($src in $docs.Keys) {
         $text = [IO.File]::ReadAllText((Resolve-Path $src))
         if ($src -eq 'README.md') { $text = [regex]::Replace($text, '(?ms)^## Building\r?\n.*?(?=^## )', '') }
         $text = ConvertTo-PlainText ($text.Replace('docs/', ''))
         foreach ($md in $docs.Keys) { $text = $text.Replace((Split-Path $md -Leaf), $docs[$md]) }
+        $text = $text.Replace('SICKNESS-TABLE.md', 'SICKNESS-TABLE.xlsx')
         $utf8Bom = New-Object System.Text.UTF8Encoding $true
         [IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) $docs[$src]), $text + "`r`n", $utf8Bom)
     }
+    # The disease list ships as a styled Excel sheet built from the mod's own table.
+    python tools\sickness_xlsx.py (Join-Path $stage 'SICKNESS-TABLE.xlsx')
+    if ($LASTEXITCODE) { throw 'Could not build SICKNESS-TABLE.xlsx' }
 
     # Nothing about the source project may ship, and no Markdown.
     $forbidden = 'docs/|docs\\|src/|tests/|\.cpp\b|\.md\b|build\.ps1|package\.ps1|CMake|ctest|hud_preview\.exe|odd/|HFW_EXE|Claude|Anthropic|\bAI\b|approved|draft|\*\*|^#|\]\('
