@@ -193,9 +193,6 @@ struct Config {
     double craftHoldSeconds = 2.5;  // hold time after the tap window
     double feedRatePerSecond = 5.0; // queued food fills the bar at this speed, like healing
     double maxHungerToCraft = 98.0;
-    bool feedOnGameMeatUse = true;  // meat spent by the game itself feeds you
-    double gameMeatUseRestorePerMeat = 15.0;
-    int maxDetectedMeatPerEvent = 10;
     double costCoefficient = 1.0;   // every food and medicine cost x this, rounded, at least 1
     bool crouchWhileCrafting = true; // crafting animation: Aloy crouches while the key is held
     // [RecipeLow] [RecipeMid] [RecipeHigh]

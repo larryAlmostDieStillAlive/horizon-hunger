@@ -191,7 +191,6 @@ private:
         model_.SetConfig(cfg_);
         sickness_.SetConfig(cfg_);
         crafter_.SetConfig(cfg_);
-        detector_.Reset();
         if (access_) access_->SetConfig(cfg_);
         Log(L"Config: %.0f s to empty, mode %s, %zu native meat item(s), health pointer %s, %zu meat pointer(s), "
             L"craft controls %s",
@@ -258,7 +257,7 @@ private:
         HandleSickness(dt, active);
 
         HandleCrafting(dt, focused);
-        HandleGameMeatUse(dt);
+        CountMeat();
         HandleCramps(dt, active);
 
         // ---- debuffs + death ----
@@ -409,8 +408,7 @@ private:
         diedOfSickness_ = false;
         awaitingRespawn_ = false;
         deathTimer_ = 0;
-        detector_.SuppressFor(10.0);  // inventory changes during loading are not cooking
-        decayGate_.Restart();         // the loading screen may already have a player
+        decayGate_.Restart();  // the loading screen may already have a player
         lastSaveInfo_ = L"loaded " + ev.name + L" -> " + std::to_wstring((int)std::lround(value)) +
                         (stored ? L"" : L" (no record)");
         Log(L"Game loaded %s: hunger %.1f %s", ev.name.c_str(), value,
@@ -435,7 +433,6 @@ private:
         CraftEvent ev = crafter_.Update(held, options_, hunger, dt, *access_);
         switch (ev.result) {
             case CraftResult::Crafted: {
-                for (size_t i = 0; i < ev.consumed.size(); ++i) detector_.ExpectDecrease((int)i, ev.consumed[i]);
                 const CraftOption& o = options_[ev.option];
                 if (ev.medicine) {
                     sickness_.Treat(ev.amount);
@@ -504,7 +501,8 @@ private:
         }
     }
 
-    void HandleGameMeatUse(double dt) {
+    // Total meat carried (for the HUD).
+    void CountMeat() {
         if (!access_->MeatSupported()) return;
         std::vector<std::optional<int>> counts(access_->MeatTypes());
         for (int i = 0; i < (int)counts.size(); ++i) counts[i] = IsMeat(i) ? access_->Count(i) : std::nullopt;
@@ -513,14 +511,6 @@ private:
         for (auto& c : counts)
             if (c) { totalMeat_ += *c; known = true; }
         if (!known) totalMeat_ = -1;
-        std::vector<int> spent = detector_.Update(counts, dt, cfg_.maxDetectedMeatPerEvent);
-        int total = 0;
-        for (int s : spent) total += s;
-        if (total > 0 && cfg_.feedOnGameMeatUse) {
-            model_.Feed(total * cfg_.gameMeatUseRestorePerMeat);
-            flash_ = 1.0;
-            Log(L"Game used %d meat (cooking/crafting): +%.0f hunger", total, total * cfg_.gameMeatUseRestorePerMeat);
-        }
     }
 
     void HandleDeath(const std::optional<double>& hp, double maxHp) {
@@ -680,7 +670,6 @@ private:
     RationCrafter crafter_;
     std::vector<CraftOption> options_;   // what the craft key can make right now
     bool diedOfSickness_ = false;
-    MeatUseDetector detector_;
     DecayGate decayGate_;
     CraftPose pose_;
     CrampScheduler cramps_;

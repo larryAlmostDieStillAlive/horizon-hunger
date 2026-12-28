@@ -533,7 +533,7 @@ TEST(native_game_snapshots_queues_and_applies_requests_on_job_thread) {
 
     // Crafting spends 3 Wild Meat; starving caps health.
     CHECK(game.SetCount(0, 4));
-    CHECK(game.Count(0).value_or(-1) == 4);  // visible at once (for the crafter and the detector)
+    CHECK(game.Count(0).value_or(-1) == 4);  // visible at once (for the crafter)
     CHECK(!game.SetCount(1, 9));             // the mod never adds meat
     CHECK(game.Count(1).value_or(-1) == 3);
     game.LowerHealthTo(60);
@@ -632,25 +632,14 @@ TEST(native_late_or_lost_jobs_do_not_double_count_meat) {
     g_world = &w;
     Config cfg;
     NativeGame game(FakeFns(), cfg);
-    MeatUseDetector detector;
-    auto detect = [&] {
-        std::vector<std::optional<int>> counts;
-        for (int i = 0; i < game.MeatTypes(); ++i) counts.push_back(game.Count(i));
-        int spent = 0;
-        for (int s : detector.Update(counts, 0.1, 10)) spent += s;
-        return spent;
-    };
     game.Poll(0.1);
     RunQueuedJobs();
     game.Poll(0.1);  // snapshot (7 wild) and submits read-only job 2
     CHECK(game.Count(0).value_or(-1) == 7);
-    CHECK(detect() == 0);
     FakeJob* late = g_queue.back();
     g_queue.clear();  // job 2 is stuck in the engine
 
     CHECK(game.SetCount(0, 4));  // craft spends 3
-    detector.ExpectDecrease(0, 3);
-    CHECK(detect() == 0);
     game.Poll(1.0);
     game.Poll(1.0);
     CHECK(g_queue.empty());      // still waiting for job 2
@@ -660,12 +649,10 @@ TEST(native_late_or_lost_jobs_do_not_double_count_meat) {
     game.Poll(0.1);
     CHECK(w.removals.size() == 1 && w.removals[0].amount == 3);
     CHECK(game.Count(0).value_or(-1) == 4);
-    CHECK(detect() == 0);
 
     late->callback(late->userData);  // job 2 finally runs: older result, ignored
     game.Poll(0.1);
     CHECK(game.Count(0).value_or(-1) == 4);
-    CHECK(detect() == 0);
     CHECK(w.removals.size() == 1);
     RunQueuedJobs();
     for (FakeJob* j : g_jobs) delete j;

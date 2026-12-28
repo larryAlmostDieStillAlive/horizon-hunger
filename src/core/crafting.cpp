@@ -227,46 +227,5 @@ CraftEvent RationCrafter::Update(bool held, const std::vector<CraftOption>& opti
     ev.amount = option.amount;
     return ev;
 }
-void MeatUseDetector::Reset() {
-    last_.clear();
-    expected_.clear();
-}
-
-void MeatUseDetector::ExpectDecrease(int index, int amount) {
-    if (index < 0 || amount <= 0) return;
-    if ((int)expected_.size() <= index) expected_.resize(index + 1, 0);
-    expected_[index] += amount;
-}
-
-std::vector<int> MeatUseDetector::Update(const std::vector<std::optional<int>>& counts, double dt,
-                                         int maxPerEvent) {
-    std::vector<int> spent(counts.size(), 0);
-    if (suppress_ > 0.0) {
-        suppress_ -= dt;
-        last_ = counts;
-        expected_.assign(counts.size(), 0);
-        return spent;
-    }
-    if (last_.size() != counts.size()) {
-        last_ = counts;
-        expected_.resize(counts.size(), 0);
-        return spent;
-    }
-    if (expected_.size() < counts.size()) expected_.resize(counts.size(), 0);
-    for (size_t i = 0; i < counts.size(); ++i) {
-        const auto& now = counts[i];
-        const auto& before = last_[i];
-        if (now && before && *now < *before) {
-            int diff = *before - *now;
-            int own = std::min(diff, expected_[i]);
-            expected_[i] -= own;
-            diff -= own;
-            // Large jumps are save loads or pointer glitches, not cooking.
-            if (diff > 0 && diff <= maxPerEvent) spent[i] = diff;
-        }
-        last_[i] = now;
-    }
-    return spent;
-}
 
 }  // namespace hunger
