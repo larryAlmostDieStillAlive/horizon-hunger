@@ -1,6 +1,6 @@
 # Third-party notices
 
-HungerMod's winmm.dll statically links **MinHook v1.3.3** (https://github.com/TsudaKageyu/minhook), used to detect save-file loads. Its license follows.
+Horizon Hunger's winmm.dll statically links **MinHook v1.3.3** (https://github.com/TsudaKageyu/minhook), used to detect save-file loads. Its license follows.
 
 ```text
 MinHook - The Minimalistic API Hooking Library for x64/x86

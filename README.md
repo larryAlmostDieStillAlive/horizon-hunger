@@ -209,7 +209,7 @@ Hunger duration is `[Hunger] SecondsToEmpty` (24000 = 6 h 40 min, one block ever
   little. Set `FeedOnGameMeatUse = false` if you mind.
 - There is no eating animation yet.
 - Medicine needs automatic game access (the pointer fallback only knows meat).
-- Item IDs were checked on game version 1.0.37.0. Metal Shards as a cure has
+- Item IDs were checked on game versions 1.0.37.0 and 1.5.80.0. Metal Shards as a cure has
   not been tested in game yet.
 
 ## Building

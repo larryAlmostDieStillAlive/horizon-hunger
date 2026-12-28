@@ -1,7 +1,7 @@
 # Sickness and food tables
 
-Approved by the user on 2026-12-28 (open points: all accepted). Item names are the exact in-game English names;
-every item listed has a known inventory GUID.
+Every disease of Horizon Hunger and the item that cures it. Item names are the
+exact in-game English names.
 Sources: game8 (machine and resource pages), horizon.fandom.com, powerpyx.
 Rarity colors: white = Common, green = Uncommon, blue = Rare, purple = Very Rare,
 orange = Legendary.
@@ -48,8 +48,7 @@ Medicine High (medicine only shown while sick). Hold crafts.
 | Mid | 100 → −45 % | 2 → −45 % | 2 → −65 % |
 | High | 200 → −100 % | 4 → −100 % | 3 → −100 % |
 
-Tier 4 was 35 / 75 / 100 in the approved draft; changed to 30 / 65 / 100 so that a
-bigger dose always removes more per item (75/2 = 37.5 beat 100/3 = 33.3).
+A bigger dose always removes more sickness per item, like the bigger rations.
 
 ## 4. Tier 1 — Metal Shards (most common)
 

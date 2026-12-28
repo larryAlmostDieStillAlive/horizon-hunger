@@ -143,7 +143,7 @@ gasta primero la de `[Meat1]`.
 - Hay 148 enfermedades. Cada una se cura con un objeto:
   tier 1 con Metal Shards, tier 2 con una pieza verde de máquina, tier 3 con una
   pieza azul y tier 4 con una pieza violeta (máquinas apex, fin del juego). La
-  lista completa está en `docs/SICKNESS-TABLE.md`.
+  lista completa está en `SICKNESS-TABLE.md`.
 - Enferma, aparece una segunda barra que se **llena** (de 2 a 6 horas según el
   tier). Va de amarillo a violeta y a rojo, y quita vida máxima como el hambre;
   se aplica el peor de los dos efectos. Si se llena, Aloy muere y reaparece

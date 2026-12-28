@@ -1,4 +1,4 @@
-# Installs HungerMod into the Horizon Forbidden West folder.
+# Installs Horizon Hunger into the Horizon Forbidden West folder.
 #   - copies winmm.dll (the mod) next to HorizonForbiddenWest.exe
 #   - copies the real 64-bit Windows winmm.dll as winmm_orig.dll (the mod forwards to it)
 #   - copies HungerMod.ini only if you do not have one yet (your pointers are kept)
@@ -34,7 +34,7 @@ $modDll = Join-Path $here 'winmm.dll'
 if (-not (Test-Path $modDll)) { throw "winmm.dll (the mod) not found next to this script" }
 $targetDll = Join-Path $GameDir 'winmm.dll'
 if ((Test-Path $targetDll) -and -not (Test-IsHungerMod $targetDll)) {
-    throw "$targetDll already exists and is not HungerMod (another mod/loader?). Remove or rename it first."
+    throw "$targetDll already exists and is not Horizon Hunger (another mod/loader?). Remove or rename it first."
 }
 
 # Real 64-bit system winmm.dll (Sysnative when running as a 32-bit process).
@@ -49,6 +49,6 @@ $ini = Join-Path $GameDir 'HungerMod.ini'
 $srcIni = Join-Path $here 'HungerMod.ini'
 if (-not (Test-Path $ini) -and (Test-Path $srcIni)) { Copy-Item $srcIni $ini }
 
-Write-Host "HungerMod installed in $GameDir"
+Write-Host "Horizon Hunger installed in $GameDir"
 Write-Host "  Start the game in Borderless/Windowed mode. F7 tap/hold = rations, F9 = debug, F8 = reload ini."
 Write-Host "  No setup needed: health and meat are found automatically (check HungerMod.log for 'Game access: native')."

@@ -1,4 +1,4 @@
-# Removes HungerMod from the game folder. Keeps HungerMod.ini and the hunger
+# Removes Horizon Hunger from the game folder. Keeps HungerMod.ini and the hunger
 # state unless -All is given.
 param([string]$GameDir, [switch]$All)
 $ErrorActionPreference = 'Stop'
@@ -20,4 +20,4 @@ if ($All) {
     Remove-Item (Join-Path $GameDir 'HungerMod.ini') -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $GameDir 'HungerMod_state.ini') -ErrorAction SilentlyContinue
 }
-Write-Host "HungerMod removed from $GameDir"
+Write-Host "Horizon Hunger removed from $GameDir"
