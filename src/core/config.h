@@ -222,10 +222,10 @@ struct Config {
 
     // [Keys]
     int reloadKey = 0x77;           // F8
-    int debugKey = 0x78;            // F9
+    int debugKey = 0;               // debug panel key (off in release; F9 suggested)
     int toggleHudKey = 0;
     bool spyReactions = false;      // diagnostic: log the game's hit reaction / speech calls
-    int spyMarkKey = 0x7A;          // F11: writes a MARK line in the log while spying
+    int spyMarkKey = 0;             // writes a MARK line in the log while spying (off; F11 suggested)
     int flinchTestKey = 0;          // test only: plays Aloy's pain flinch (0 = off)
     double flinchTestStrength = 1.0;
 };

@@ -467,6 +467,9 @@ TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
 TEST(flinch_test_key_is_off_unless_set) {
     Config d = ParseConfig(L"", nullptr);
     CHECK(d.flinchTestKey == 0 && !d.spyReactions);
+    CHECK(d.debugKey == 0 && d.spyMarkKey == 0);  // release: every debug key is off
+    Config on = ParseConfig(L"[Keys]\nDebug=F9\n[Debug]\nSpyMark=F11\n", nullptr);
+    CHECK(on.debugKey == VK_F9 && on.spyMarkKey == VK_F11);
     CHECK(ParseConfig(L"[Debug]\nSpyReactions=true\n", nullptr).spyReactions);
     CHECK(d.flinchTestStrength == 1.0);
     Config c = ParseConfig(L"[Keys]\nFlinchTest=F10\nFlinchTestStrength=0.25\n", nullptr);

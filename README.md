@@ -158,7 +158,7 @@ weaken you or spend meat.
 4. **Meat.** Do the same with your meat count (*4 Bytes*, value = how many you
    have; pick some up or sell some to change it) and put it in `[Meat1] Count`.
    Each meat item gets its own `[MeatN]` section.
-5. Press **F9** in game. The debug panel shows the values the mod reads. If a
+5. Set `[Keys] Debug = F9` and press **F9** in game. The debug panel shows the values the mod reads. If a
    line says `(unreadable)`, the path is wrong for the current session.
 
 ## Controls
@@ -168,7 +168,10 @@ weaken you or spend meat.
 | `F7` tap | Select the next ration (and, while sick, medicine dose) |
 | `F7` hold | Craft it |
 | `F8` | Reload `HungerMod.ini` |
-| `F9` | Debug panel (game access, health, meat, save events) |
+| `[Keys] Debug` | Debug panel (game access, health, meat, save events). Off by default: set a key such as `F9` |
+
+Every debug tool is off by default; the `[Debug]` section of the ini explains
+how to turn each one on.
 
 **Gamepad:** `LB+X` (PlayStation `L1+Square`) held together by default. `[Crafting] Gamepad` takes a
 button or a combo held together, e.g. `LB+DPadDown` (Xbox names) or `L1+DPadDown` (PlayStation names); the ini lists
