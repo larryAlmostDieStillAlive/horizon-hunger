@@ -51,4 +51,4 @@ if (-not (Test-Path $ini) -and (Test-Path $srcIni)) { Copy-Item $srcIni $ini }
 
 Write-Host "HungerMod installed in $GameDir"
 Write-Host "  Start the game in Borderless/Windowed mode. F7 tap/hold = rations, F9 = debug, F8 = reload ini."
-Write-Host "  Set up the Health and Meat pointers in HungerMod.ini (see README)."
+Write-Host "  No setup needed: health and meat are found automatically (check HungerMod.log for 'Game access: native')."
