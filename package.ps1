@@ -11,7 +11,7 @@ try {
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item build\Release\winmm.dll, HungerMod.ini, THIRD_PARTY_NOTICES.md $stage
-    Copy-Item docs\GUIDE-ES.md, docs\SICKNESS-TABLE.md, docs\hud_preview.png $stage
+    Copy-Item docs\SICKNESS-TABLE.md, docs\hud_preview.png $stage
     Copy-Item install\install.ps1, install\install.bat, install\uninstall.ps1, install\uninstall.bat $stage
 
     # Player README: the repo README without the development section, with

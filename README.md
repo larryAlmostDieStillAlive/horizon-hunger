@@ -147,8 +147,6 @@ weaken you or spend meat.
 5. Press **F9** in game. The debug panel shows the values the mod reads. If a
    line says `(unreadable)`, the path is wrong for the current session.
 
-A step-by-step guide in Spanish is in [docs/GUIDE-ES.md](docs/GUIDE-ES.md).
-
 ## Controls
 
 | Key | Action |
