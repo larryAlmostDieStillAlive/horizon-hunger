@@ -46,6 +46,7 @@ struct NativeFns {
     void** (*createJob)(void** out, void* a, void* b, void* userData, void (*callback)(void*)) = nullptr;
     void (*submitJob)(void* queue, void* job) = nullptr;
     void* jobQueue = nullptr;
+    double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
 // Scans the code section of a mapped PE image (the running game, or the exe
@@ -53,7 +54,12 @@ struct NativeFns {
 bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std::wstring>* log);
 
 struct JobRequest {
+    uint64_t seq = 0;
     float lowerHealthTo = -1.0f;  // < 0: leave health alone
+    DebuffState debuffs;          // cap + drain against the live health (ApplyDebuffs)
+    double floorFraction = 0.05;
+    double maxHealthHint = 0;     // used when the game reports no max health
+    double elapsed = 0;           // seconds since the previous job ran (drain time)
     int meatTypes = 0;
     uint8_t meatIds[kMaxNativeMeats][16] = {};
     uint32_t remove[kMaxNativeMeats] = {};
@@ -61,6 +67,7 @@ struct JobRequest {
 };
 
 struct JobResult {
+    uint64_t seq = 0;             // echoes JobRequest::seq
     bool ran = false;
     bool faulted = false;
     DWORD faultCode = 0;
@@ -90,6 +97,11 @@ public:
     std::optional<double> Health() override;
     std::optional<double> MaxHealth() override;
     bool LowerHealthTo(double value) override;
+    void SetDebuffs(const DebuffState& debuffs, double floorFraction, double maxHealthHint) override {
+        debuffs_ = debuffs;
+        floor_ = floorFraction;
+        maxHint_ = maxHealthHint;
+    }
 
     bool MeatSupported() const override { return !cfg_.meatItems.empty(); }
     std::wstring MeatName(int index) const override { return cfg_.meatItems[index].name; }
@@ -110,7 +122,13 @@ private:
     double snapshotAge_ = 0;
     double sinceSubmit_ = 0;
     double inFlightFor_ = 0;
-    uint64_t seenSeq_ = 0;
+    double submitBackoff_ = 0;     // after a failed submit
+    double nextBackoff_ = 1.0;
+    uint64_t seenCount_ = 0;       // results received
+    uint64_t nextSeq_ = 0;
+    uint64_t inFlightSeq_ = 0;     // job whose removals are in inFlightRemove_
+    DebuffState debuffs_;
+    double floor_ = 0.05, maxHint_ = 0;
     float queuedLowerHealth_ = -1.0f;
     uint32_t queuedRemove_[kMaxNativeMeats] = {};
     uint32_t inFlightRemove_[kMaxNativeMeats] = {};

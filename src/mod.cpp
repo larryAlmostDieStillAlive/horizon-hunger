@@ -189,10 +189,9 @@ private:
 
         // ---- debuffs + death ----
         DebuffState debuffs = DebuffsFor(model_.Value(), cfg_);
-        if (hp && maxHp > 0 && !awaitingRespawn_) {
-            HealthAdjustment adj = ApplyDebuffs(*hp, maxHp, debuffs, dt, cfg_.drainFloorFraction);
-            if (adj.write) access_->LowerHealthTo(adj.health);
-        }
+        // Applied by the backend against the live health and real elapsed time
+        // (native mode applies them on the game thread, between our reads).
+        access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, cfg_.drainFloorFraction, maxHp);
         HandleDeath(hp, maxHp);
 
         // ---- timers ----

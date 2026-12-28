@@ -6,6 +6,14 @@
 
 namespace hunger {
 
+void PointerGame::Poll(double dt) {
+    auto hp = Health();
+    if (!hp) return;
+    double maxHp = MaxHealth().value_or(maxHint_);
+    HealthAdjustment adj = ApplyDebuffs(*hp, maxHp, debuffs_, dt, floor_);
+    if (adj.write) WriteValue(cfg_.health, cfg_.healthType, adj.health);
+}
+
 bool PointerGame::InGame() const {
     if (!cfg_.health.configured) return true;  // nothing to tell menus from gameplay
     auto hp = ReadValue(cfg_.health, cfg_.healthType);

@@ -11,7 +11,12 @@ public:
 
     const wchar_t* Name() const override { return L"pointers"; }
     void SetConfig(const Config& config) override { cfg_ = config; }
-    void Poll(double) override {}
+    void Poll(double dt) override;
+    void SetDebuffs(const DebuffState& debuffs, double floorFraction, double maxHealthHint) override {
+        debuffs_ = debuffs;
+        floor_ = floorFraction;
+        maxHint_ = maxHealthHint;
+    }
 
     bool HealthSupported() const override { return cfg_.health.configured; }
     bool InGame() const override;
@@ -29,6 +34,8 @@ public:
 
 private:
     Config cfg_;
+    DebuffState debuffs_;
+    double floor_ = 0.05, maxHint_ = 0;
 };
 
 }  // namespace hunger

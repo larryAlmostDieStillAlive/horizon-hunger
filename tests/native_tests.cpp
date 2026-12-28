@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/config.h"
+#include "core/crafting.h"
 #include "game/native_game.h"
 #include "test_main.h"
 
@@ -359,6 +360,95 @@ TEST(native_game_is_not_in_game_without_player_or_when_stale) {
     CHECK(game.InGame());
     game.Poll(2.0);  // job never runs again: data goes stale
     CHECK(!game.InGame());
+    RunQueuedJobs();
+    for (FakeJob* j : g_jobs) delete j;
+    g_jobs.clear();
+}
+
+namespace {
+double g_clock = 0;
+double FakeClock() { return g_clock; }
+}  // namespace
+
+// Regression (verifier B1): drain used a stale snapshot and lost every other tick.
+TEST(native_drain_matches_configured_rate_when_jobs_lag) {
+    for (int lagTicks : {1, 2, 3}) {  // job runs 1..3 mod ticks after it is submitted
+        FakeWorld w;
+        g_world = &w;
+        w.health = 100;
+        g_clock = 0;
+        NativeFns fns = FakeFns();
+        fns.clockSeconds = &FakeClock;
+        Config cfg;
+        NativeGame game(fns, cfg);
+        DebuffState starving;
+        starving.drainPerMinute = 2.0;  // 2% of max per minute, no cap
+        const double dt = 1.0 / 30.0;
+        std::vector<std::pair<int, FakeJob*>> pending;
+        int tick = 0;
+        for (; tick < 30 * 60; ++tick) {
+            g_clock += dt;
+            game.Poll(dt);
+            game.SetDebuffs(starving, 0.05, 0);
+            for (FakeJob* j : g_queue) pending.push_back({tick + lagTicks, j});
+            g_queue.clear();
+            for (auto it = pending.begin(); it != pending.end();) {
+                if (it->first <= tick) {
+                    it->second->callback(it->second->userData);
+                    it = pending.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        CHECK_NEAR(100.0 - w.health, 2.0, 0.2);  // within 10% of one minute of drain
+        for (FakeJob* j : g_jobs) delete j;
+        g_jobs.clear();
+    }
+}
+
+// Regression (verifier N1/N3): a late result must not settle a newer job's
+// removals, and a job that never runs must not block the backend.
+TEST(native_late_or_lost_jobs_do_not_double_count_meat) {
+    FakeWorld w;
+    g_world = &w;
+    Config cfg;
+    NativeGame game(FakeFns(), cfg);
+    MeatUseDetector detector;
+    auto detect = [&] {
+        std::vector<std::optional<int>> counts;
+        for (int i = 0; i < game.MeatTypes(); ++i) counts.push_back(game.Count(i));
+        int spent = 0;
+        for (int s : detector.Update(counts, 0.1, 10)) spent += s;
+        return spent;
+    };
+    game.Poll(0.1);
+    RunQueuedJobs();
+    game.Poll(0.1);  // snapshot (7 wild) and submits read-only job 2
+    CHECK(game.Count(0).value_or(-1) == 7);
+    CHECK(detect() == 0);
+    FakeJob* late = g_queue.back();
+    g_queue.clear();  // job 2 is stuck in the engine
+
+    CHECK(game.SetCount(0, 4));  // craft spends 3
+    detector.ExpectDecrease(0, 3);
+    CHECK(detect() == 0);
+    game.Poll(1.0);
+    game.Poll(1.0);
+    CHECK(g_queue.empty());      // still waiting for job 2
+    game.Poll(1.5);              // > 3 s: give up, send job 3 with the removal
+    CHECK(g_queue.size() == 1);
+    RunQueuedJobs();
+    game.Poll(0.1);
+    CHECK(w.removals.size() == 1 && w.removals[0].amount == 3);
+    CHECK(game.Count(0).value_or(-1) == 4);
+    CHECK(detect() == 0);
+
+    late->callback(late->userData);  // job 2 finally runs: older result, ignored
+    game.Poll(0.1);
+    CHECK(game.Count(0).value_or(-1) == 4);
+    CHECK(detect() == 0);
+    CHECK(w.removals.size() == 1);
     RunQueuedJobs();
     for (FakeJob* j : g_jobs) delete j;
     g_jobs.clear();

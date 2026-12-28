@@ -175,9 +175,15 @@ bool ItemMatches(const uint8_t* key, void* item, const uint8_t id[16]) {
 
 void ReadAndApply(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
     float hp = fns.getHealth(entity);
-    res->maxHealth = fns.getMaxHealth(entity);
-    if (req.lowerHealthTo >= 0.0f && hp > req.lowerHealthTo) {
-        fns.setHealth(entity, req.lowerHealthTo);
+    float maxHp = fns.getMaxHealth(entity);
+    res->maxHealth = maxHp;
+    // Lowest of: explicit request (death) and the debuffs on the live health.
+    double target = req.lowerHealthTo >= 0.0f ? req.lowerHealthTo : -1.0;
+    HealthAdjustment adj =
+        ApplyDebuffs(hp, maxHp > 0 ? maxHp : req.maxHealthHint, req.debuffs, req.elapsed, req.floorFraction);
+    if (adj.write && (target < 0 || adj.health < target)) target = adj.health;
+    if (target >= 0 && hp > target) {  // never raises health
+        fns.setHealth(entity, (float)target);
         hp = fns.getHealth(entity);
     }
     res->health = hp;
@@ -232,6 +238,7 @@ void RunLocked(const NativeFns& fns, void* entity, const JobRequest& req, JobRes
 
 void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
     *res = JobResult{};
+    res->seq = req.seq;
     res->ran = true;
     __try {
         void* player = fns.getLocalPlayer(0);
@@ -249,39 +256,63 @@ void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
 // ---------------------------------------------------------------------------
 // Channel between the mod thread and game job threads
 // ---------------------------------------------------------------------------
+// Everything below the mutex is shared with job threads.
 struct NativeChannel {
     std::mutex mutex;
     NativeFns fns;
-    JobRequest request;      // read by the job that is in flight
-    JobResult result;        // written by the last job
-    uint64_t resultSeq = 0;
-    volatile long inFlight = 0;
+    JobResult result;           // newest result (highest seq)
+    uint64_t resultCount = 0;   // bumped for every accepted result
+    uint64_t waitingSeq = 0;    // job the mod thread waits for
+    bool waiting = false;
+    double lastRun = -1;        // when the previous job ran, seconds (drain time)
+};
+
+// One per submitted job: the job runs exactly the request it was given, even
+// if it runs late, so two jobs never share (and repeat) the same removals.
+struct JobTicket {
+    NativeChannel* channel;
+    JobRequest request;
 };
 
 namespace {
 
 void JobEntry(void* userData) {
-    auto* ch = static_cast<NativeChannel*>(userData);
-    JobRequest req;
+    auto* ticket = static_cast<JobTicket*>(userData);
+    NativeChannel* ch = ticket->channel;
+    double now;
+    if (ch->fns.clockSeconds) {
+        now = ch->fns.clockSeconds();
+    } else {
+        LARGE_INTEGER t, freq;
+        QueryPerformanceCounter(&t);
+        QueryPerformanceFrequency(&freq);
+        now = (double)t.QuadPart / (double)freq.QuadPart;
+    }
     {
         std::lock_guard<std::mutex> lock(ch->mutex);
-        req = ch->request;
+        double elapsed = ch->lastRun >= 0 ? now - ch->lastRun : 0.0;
+        ticket->request.elapsed = std::clamp(elapsed, 0.0, 1.0);  // no catch-up drain after pauses
+        ch->lastRun = now;
     }
     JobResult res;
-    RunGameJob(ch->fns, req, &res);
+    RunGameJob(ch->fns, ticket->request, &res);
     {
         std::lock_guard<std::mutex> lock(ch->mutex);
-        ch->result = res;
-        ++ch->resultSeq;
+        if (res.seq >= ch->result.seq) {
+            ch->result = res;
+            ++ch->resultCount;
+        }
+        if (res.seq == ch->waitingSeq) ch->waiting = false;
     }
-    InterlockedExchange(&ch->inFlight, 0);
+    delete ticket;
 }
 
-bool SubmitGuarded(const NativeFns& fns, NativeChannel* ch, DWORD* code) {
+bool SubmitGuarded(const NativeFns& fns, JobTicket* ticket, bool* maybeQueued, DWORD* code) {
     __try {
         void* job = nullptr;
-        fns.createJob(&job, nullptr, nullptr, ch, &JobEntry);
+        fns.createJob(&job, nullptr, nullptr, ticket, &JobEntry);
         if (!job) return false;
+        *maybeQueued = true;
         fns.submitJob(fns.jobQueue, job);
         // Drop our reference (the queue holds its own).
         auto* refs = reinterpret_cast<volatile short*>(static_cast<uint8_t*>(job) + hfw::kJobRefCount);
@@ -316,16 +347,21 @@ void NativeGame::SetConfig(const Config& config) {
 void NativeGame::Poll(double dt) {
     snapshotAge_ += dt;
     sinceSubmit_ += dt;
+    submitBackoff_ = std::max(0.0, submitBackoff_ - dt);
+    bool waiting;
     {
         std::lock_guard<std::mutex> lock(channel_->mutex);
-        if (channel_->resultSeq != seenSeq_) {
-            seenSeq_ = channel_->resultSeq;
+        waiting = channel_->waiting;
+        if (channel_->resultCount != seenCount_) {
+            seenCount_ = channel_->resultCount;
             const JobResult& r = channel_->result;
-            for (int i = 0; i < kMaxNativeMeats; ++i) {
-                if (inFlightRemove_[i] && r.removed[i] < inFlightRemove_[i])
-                    Log(L"Native: removed %u of %u %s", r.removed[i], inFlightRemove_[i],
-                        i < (int)cfg_.meatItems.size() ? cfg_.meatItems[i].name.c_str() : L"?");
-                inFlightRemove_[i] = 0;
+            if (r.seq == inFlightSeq_) {  // only the job that carried the removals settles them
+                for (int i = 0; i < kMaxNativeMeats; ++i) {
+                    if (inFlightRemove_[i] && r.removed[i] < inFlightRemove_[i])
+                        Log(L"Native: removed %u of %u %s", r.removed[i], inFlightRemove_[i],
+                            i < (int)cfg_.meatItems.size() ? cfg_.meatItems[i].name.c_str() : L"?");
+                    inFlightRemove_[i] = 0;
+                }
             }
             if (r.faulted && !warnedFault_) {
                 Log(L"Native: game job faulted (0x%08lX); data unavailable this tick", r.faultCode);
@@ -339,47 +375,76 @@ void NativeGame::Poll(double dt) {
                 Log(L"Native: player found, health %.1f / %.1f", r.health, r.maxHealth);
                 loggedPlayer_ = true;
             }
-            snapshot_ = r;
-            haveSnapshot_ = !r.faulted;
-            snapshotAge_ = 0;
-            inFlightFor_ = 0;
+            if (r.faulted) {
+                haveSnapshot_ = false;
+            } else {
+                snapshot_ = r;
+                haveSnapshot_ = true;
+                snapshotAge_ = 0;
+            }
         }
     }
-    if (channel_->inFlight) {
+    if (waiting) {
         inFlightFor_ += dt;
-        if (inFlightFor_ > 5.0 && !warnedStuck_) {
-            Log(L"Native: game job not run for 5 s (loading or paused?)");
-            warnedStuck_ = true;
+        if (inFlightFor_ < 3.0) return;
+        // The job was dropped or the game is stalled: stop waiting for it. If it
+        // still runs later it applies only its own request; its removals were
+        // already shown as spent, so they are not queued again.
+        if (!warnedStuck_) Log(L"Native: game job not run for 3 s (loading or paused?); sending a new one");
+        warnedStuck_ = true;
+        {
+            std::lock_guard<std::mutex> lock(channel_->mutex);
+            channel_->waiting = false;
         }
-        return;
+        std::fill(std::begin(inFlightRemove_), std::end(inFlightRemove_), 0u);
+        inFlightSeq_ = 0;
     }
-    if (sinceSubmit_ >= 0.05) Submit();
+    if (sinceSubmit_ >= 0.05 && submitBackoff_ <= 0) Submit();
 }
 
 void NativeGame::Submit() {
-    JobRequest req;
+    auto* ticket = new JobTicket{channel_, {}};
+    JobRequest& req = ticket->request;
+    req.seq = ++nextSeq_;
     req.lowerHealthTo = queuedLowerHealth_;
+    req.debuffs = debuffs_;
+    req.floorFraction = floor_;
+    req.maxHealthHint = maxHint_;
     req.meatTypes = std::min<int>((int)cfg_.meatItems.size(), kMaxNativeMeats);
     for (int i = 0; i < req.meatTypes; ++i) {
         std::memcpy(req.meatIds[i], cfg_.meatItems[i].guid, 16);
         req.remove[i] = queuedRemove_[i];
     }
+    uint32_t sent[kMaxNativeMeats];
+    std::copy(std::begin(queuedRemove_), std::end(queuedRemove_), sent);
+    const uint64_t seq = req.seq;  // `req` may be freed by the job once submitted
     {
         std::lock_guard<std::mutex> lock(channel_->mutex);
-        channel_->request = req;
+        channel_->waitingSeq = seq;
+        channel_->waiting = true;
     }
-    InterlockedExchange(&channel_->inFlight, 1);
     DWORD code = 0;
-    if (!SubmitGuarded(channel_->fns, channel_, &code)) {
-        InterlockedExchange(&channel_->inFlight, 0);
-        if (!warnedFault_) Log(L"Native: submitting a game job failed (0x%08lX)", code);
-        warnedFault_ = true;
+    bool maybeQueued = false;
+    // After this call the ticket belongs to the job (it frees it), unless no job was created.
+    if (!SubmitGuarded(channel_->fns, ticket, &maybeQueued, &code)) {
+        {
+            std::lock_guard<std::mutex> lock(channel_->mutex);
+            channel_->waiting = false;
+        }
+        if (!maybeQueued) delete ticket;  // otherwise it may still run: leak instead of a double free
+        Log(L"Native: submitting a game job failed (0x%08lX); retrying in %.0f s", code, nextBackoff_);
+        submitBackoff_ = nextBackoff_;
+        nextBackoff_ = std::min(30.0, nextBackoff_ * 2);
+        if (maybeQueued) {  // its removals may still happen: do not send them twice
+            std::fill(std::begin(queuedRemove_), std::end(queuedRemove_), 0u);
+            queuedLowerHealth_ = -1.0f;
+        }
         return;
     }
-    for (int i = 0; i < kMaxNativeMeats; ++i) {
-        inFlightRemove_[i] = queuedRemove_[i];
-        queuedRemove_[i] = 0;
-    }
+    nextBackoff_ = 1.0;
+    std::copy(std::begin(sent), std::end(sent), inFlightRemove_);
+    std::fill(std::begin(queuedRemove_), std::end(queuedRemove_), 0u);
+    inFlightSeq_ = seq;
     queuedLowerHealth_ = -1.0f;
     sinceSubmit_ = 0;
     inFlightFor_ = 0;

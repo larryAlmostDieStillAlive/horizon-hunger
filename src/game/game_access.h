@@ -5,6 +5,7 @@
 
 #include "core/config.h"
 #include "core/crafting.h"
+#include "core/hunger.h"
 
 namespace hunger {
 
@@ -20,8 +21,12 @@ public:
     virtual bool InGame() const = 0;           // a player is loaded (decay runs only then)
     virtual std::optional<double> Health() = 0;
     virtual std::optional<double> MaxHealth() = 0;  // nullopt: unknown, learn it
-    // Sets health to `value` only if it is currently higher (cap, drain, death).
+    // Sets health to `value` only if it is currently higher (death).
     virtual bool LowerHealthTo(double value) = 0;
+    // Debuffs to keep applying (cap + drain, see ApplyDebuffs) against the live
+    // health and the real elapsed time. `maxHealthHint` is used when the backend
+    // cannot read max health itself. DebuffState{} turns them off.
+    virtual void SetDebuffs(const DebuffState& debuffs, double floorFraction, double maxHealthHint) = 0;
 
     virtual bool MeatSupported() const = 0;
     virtual std::wstring MeatName(int index) const = 0;
