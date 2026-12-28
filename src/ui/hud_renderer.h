@@ -28,6 +28,10 @@ struct HudState {
     double recipeRestore = 0.0;
     double recipeAlpha = 0.0;      // recipe line visibility
     int totalMeat = -1;            // -1 = unknown (no meat pointers)
+    // Controls hint, drawn as a key cap and gamepad button glyphs.
+    bool showControls = false;
+    std::wstring controlKey;       // e.g. "F7"; empty = no keyboard key
+    int controlPad = 0;            // XInput mask (see ParsePadButtons); 0 = no gamepad
 
     std::wstring toast;            // short message, e.g. "NOT ENOUGH MEAT"
     double toastAlpha = 0.0;

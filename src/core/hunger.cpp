@@ -43,7 +43,7 @@ DebuffState DebuffsFor(double hunger, const Config& c) {
     return d;
 }
 
-double DecayPerSecond(const Config& c) { return 100.0 / (c.hoursToEmpty * 3600.0); }
+double DecayPerSecond(const Config& c) { return 100.0 / (c.secondsToEmpty); }
 
 HungerModel::HungerModel(const Config& config) : config_(config), value_(config.startHunger) {}
 

@@ -23,7 +23,7 @@
 namespace hunger {
 namespace {
 
-constexpr wchar_t kVersion[] = L"1.1.0";
+constexpr wchar_t kVersion[] = L"1.2.0";
 std::atomic<bool> g_stop{false};
 
 std::wstring ModuleDir(HMODULE self) {
@@ -78,6 +78,34 @@ std::unique_ptr<GameAccess> CreateGameAccess(const Config& cfg) {
         Log(L"Game access: pointer paths ([Game] Mode = pointers)");
     }
     return std::make_unique<PointerGame>(cfg);
+}
+
+// Buttons held on any connected XInput pad (Xbox pads, and PlayStation pads
+// through Steam Input). Triggers count as pressed past ~30%.
+int PadButtonsHeld() {
+    struct PadState {
+        DWORD packet;
+        WORD buttons;
+        BYTE leftTrigger, rightTrigger;
+        SHORT lx, ly, rx, ry;
+    };
+    using GetStateFn = DWORD(WINAPI*)(DWORD, PadState*);
+    static GetStateFn getState = [] {
+        for (const wchar_t* dll : {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"})
+            if (HMODULE m = LoadLibraryW(dll))
+                if (auto fn = reinterpret_cast<GetStateFn>(GetProcAddress(m, "XInputGetState"))) return fn;
+        return GetStateFn(nullptr);
+    }();
+    if (!getState) return 0;
+    int held = 0;
+    for (DWORD i = 0; i < 4; ++i) {
+        PadState s{};
+        if (getState(i, &s) != ERROR_SUCCESS) continue;
+        held |= s.buttons;
+        if (s.leftTrigger > 77) held |= kPadLeftTrigger;
+        if (s.rightTrigger > 77) held |= kPadRightTrigger;
+    }
+    return held;
 }
 
 class KeyEdge {
@@ -147,10 +175,11 @@ private:
         crafter_.SetConfig(cfg_);
         detector_.Reset();
         if (access_) access_->SetConfig(cfg_);
-        Log(L"Config: %.2f h to empty, mode %s, %zu native meat item(s), health pointer %s, %zu meat pointer(s), "
-            L"craft key 0x%02X",
-            cfg_.hoursToEmpty, cfg_.gameMode == GameMode::Auto ? L"auto" : L"pointers", cfg_.meatItems.size(),
-            cfg_.health.configured ? L"set" : L"not set", cfg_.meats.size(), cfg_.craftKey);
+        Log(L"Config: %.0f s to empty, mode %s, %zu native meat item(s), health pointer %s, %zu meat pointer(s), "
+            L"craft controls %s",
+            cfg_.secondsToEmpty, cfg_.gameMode == GameMode::Auto ? L"auto" : L"pointers", cfg_.meatItems.size(),
+            cfg_.health.configured ? L"set" : L"not set", cfg_.meats.size(),
+            cfg_.craftKey || cfg_.craftPadButtons ? ControlsName(cfg_).c_str() : L"none");
     }
 
     void Tick(double dt) {
@@ -232,7 +261,10 @@ private:
     }
 
     void HandleCrafting(double dt, bool focused) {
-        bool held = focused && cfg_.craftKey && (GetAsyncKeyState(cfg_.craftKey) & 0x8000);
+        bool keyHeld = cfg_.craftKey && (GetAsyncKeyState(cfg_.craftKey) & 0x8000);
+        int pad = cfg_.craftPadButtons;
+        bool padHeld = pad && (PadButtonsHeld() & pad) == pad;
+        bool held = focused && (keyHeld || padHeld);
         if (!access_->MeatSupported() && held && !warnedNoMeat_) {
             Log(L"Crafting: no meat source (native mode unavailable and no [Meat1] Count pointer)");
             warnedNoMeat_ = true;
@@ -337,6 +369,9 @@ private:
             h.recipeAlpha = std::min(1.0, recipeTimer_ / 0.4);
         }
         h.totalMeat = totalMeat_;
+        h.showControls = cfg_.hud.showControls && cfg_.craftEnabled;
+        h.controlKey = KeyName(cfg_.craftKey);
+        h.controlPad = cfg_.craftPadButtons;
         h.toast = toast_;
         h.toastAlpha = std::min(1.0, toastTimer_ / 0.4);
         if (debuffs.vignette) f.vignetteAlpha = (float)(0.55 + 0.45 * std::sin(time_ * 2.2));

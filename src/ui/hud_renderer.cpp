@@ -69,6 +69,166 @@ ID2D1PathGeometry* Arc(ID2D1Factory* f, D2D1_POINT_2F c, float r, float progress
     return g;
 }
 
+// Button prompt glyphs, in the same language as the bar: dark translucent body,
+// thin light outline, cream label, bar fill colour for the active part.
+struct GlyphStyle {
+    Rgba body, outline, accent;
+    float alpha;
+};
+
+constexpr float kGlyphH = 13;
+
+// XInput bits (see ParsePadButtons), in display order. The d-pad is drawn as one glyph.
+enum PadBit : int {
+    kUp = 0x0001, kDown = 0x0002, kLeft = 0x0004, kRight = 0x0008, kMenu = 0x0010, kView = 0x0020,
+    kLS = 0x0040, kRS = 0x0080, kLB = 0x0100, kRB = 0x0200, kA = 0x1000, kB = 0x2000, kX = 0x4000, kY = 0x8000,
+    kLT = kPadLeftTrigger, kRT = kPadRightTrigger,
+};
+
+// Draws the key cap and gamepad glyphs from x (layout units); returns the end x.
+template <typename Text, typename Measure>
+float DrawControls(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, const GlyphStyle& g, const std::wstring& key,
+                   int pad, float x, float y, float k, Text text, Measure measure, D2D1_COLOR_F sepColor) {
+    const float a = g.alpha;
+    const float H = kGlyphH, cy = y + H / 2;
+    const D2D1_COLOR_F body = C(g.body, a * 1.2f);
+    const D2D1_COLOR_F stroke = D2D1::ColorF(1, 1, 1, std::min(1.0f, g.outline.a * 2.6f) * a);
+    const D2D1_COLOR_F label = D2D1::ColorF(0.93f, 0.89f, 0.80f, 0.92f * a);
+    const D2D1_COLOR_F accent = C(g.accent, 0.95f * a);
+    auto P = [&](float px, float py) { return D2D1::Point2F(px * k, py * k); };
+    auto centered = [&](const std::wstring& s, float cx, float size) {
+        float w = measure(s, size);
+        text(s, cx - w / 2, cy - size * 0.66f, size, DWRITE_FONT_WEIGHT_SEMI_BOLD, label, 0.2f);
+    };
+    auto roundRect = [&](float rx, float ry, float w, float h, float rad) {
+        D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(rx * k, ry * k, (rx + w) * k, (ry + h) * k), rad * k, rad * k);
+        brush->SetColor(D2D1::ColorF(0, 0, 0, 0.45f * a));  // drop shadow, like the blocks
+        D2D1_ROUNDED_RECT sh = rr;
+        sh.rect.left += 1; sh.rect.right += 1; sh.rect.top += 1; sh.rect.bottom += 1;
+        rt->FillRoundedRectangle(sh, brush);
+        brush->SetColor(body);
+        rt->FillRoundedRectangle(rr, brush);
+        brush->SetColor(stroke);
+        rt->DrawRoundedRectangle(rr, brush, 1.0f * k);
+    };
+    auto circle = [&](float cx, float r) {
+        brush->SetColor(D2D1::ColorF(0, 0, 0, 0.45f * a));
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx * k + 1, cy * k + 1), r * k, r * k), brush);
+        brush->SetColor(body);
+        rt->FillEllipse(D2D1::Ellipse(P(cx, cy), r * k, r * k), brush);
+        brush->SetColor(stroke);
+        rt->DrawEllipse(D2D1::Ellipse(P(cx, cy), r * k, r * k), brush, 1.0f * k);
+    };
+    auto separator = [&](const wchar_t* s) {
+        x += 3;
+        float w = measure(s, 9.0f);
+        text(s, x, cy - 9.0f * 0.66f, 9.0f, DWRITE_FONT_WEIGHT_NORMAL, sepColor, 0.0f);
+        x += w + 3;
+    };
+
+    if (!key.empty()) {  // keyboard key cap with a slightly raised face
+        float size = key.size() > 3 ? 6.5f : 7.5f;
+        float w = std::max(H + 2, measure(key, size) + 8);
+        roundRect(x, y, w, H, 2.5f);
+        brush->SetColor(D2D1::ColorF(1, 1, 1, 0.10f * a));
+        rt->DrawLine(P(x + 2.5f, y + H - 2.2f), P(x + w - 2.5f, y + H - 2.2f), brush, 1.0f * k);
+        centered(key, x + w / 2, size);
+        x += w;
+        if (pad) separator(L"/");
+    }
+
+    bool first = true;
+    auto next = [&] {
+        if (!first) separator(L"+");
+        first = false;
+    };
+    const std::pair<int, const wchar_t*> shoulders[] = {{kLB, L"LB"}, {kRB, L"RB"}, {kLT, L"LT"}, {kRT, L"RT"}};
+    for (auto [bit, name] : shoulders) {
+        if (!(pad & bit)) continue;
+        next();
+        bool trigger = bit == kLT || bit == kRT;
+        float w = trigger ? 15.0f : 19.0f;
+        if (trigger) roundRect(x, y - 0.5f, w, H + 1, 5.0f);   // taller, rounder: a trigger
+        else roundRect(x, y + 2, w, H - 4, 4.5f);              // flat pill: a bumper
+        centered(name, x + w / 2, 6.5f);
+        x += w;
+    }
+    const std::pair<int, const wchar_t*> sticks[] = {{kLS, L"L"}, {kRS, L"R"}};
+    for (auto [bit, name] : sticks) {
+        if (!(pad & bit)) continue;
+        next();
+        circle(x + H / 2, H / 2);
+        brush->SetColor(D2D1::ColorF(1, 1, 1, 0.35f * a));
+        rt->DrawEllipse(D2D1::Ellipse(P(x + H / 2, cy), H * 0.3f * k, H * 0.3f * k), brush, 0.8f * k);
+        centered(name, x + H / 2, 6.0f);
+        x += H;
+    }
+    if (pad & kView) {  // two overlapping windows
+        next();
+        circle(x + H / 2, H / 2);
+        brush->SetColor(label);
+        float cx = x + H / 2;
+        rt->DrawRectangle(D2D1::RectF((cx - 3.2f) * k, (cy - 2.6f) * k, (cx + 1.0f) * k, (cy + 0.8f) * k), brush, 0.9f * k);
+        rt->DrawRectangle(D2D1::RectF((cx - 1.0f) * k, (cy - 0.8f) * k, (cx + 3.2f) * k, (cy + 2.6f) * k), brush, 0.9f * k);
+        x += H;
+    }
+    if (pad & kMenu) {  // three lines
+        next();
+        circle(x + H / 2, H / 2);
+        brush->SetColor(label);
+        float cx = x + H / 2;
+        for (float dy : {-2.2f, 0.0f, 2.2f}) rt->DrawLine(P(cx - 3, cy + dy), P(cx + 3, cy + dy), brush, 0.9f * k);
+        x += H;
+    }
+    const std::pair<int, const wchar_t*> faces[] = {{kA, L"A"}, {kB, L"B"}, {kX, L"X"}, {kY, L"Y"}};
+    for (auto [bit, name] : faces) {
+        if (!(pad & bit)) continue;
+        next();
+        circle(x + H / 2, H / 2);
+        centered(name, x + H / 2, 7.5f);
+        x += H;
+    }
+    if (int dirs = pad & (kUp | kDown | kLeft | kRight)) {  // d-pad cross, pressed arms lit
+        next();
+        ID2D1Factory* f = nullptr;
+        rt->GetFactory(&f);
+        float cx = x + H / 2, t = H * 0.42f / 2, e = H / 2 + 0.5f;
+        ID2D1PathGeometry* cross = nullptr;
+        if (f && SUCCEEDED(f->CreatePathGeometry(&cross))) {
+            ID2D1GeometrySink* sink = nullptr;
+            cross->Open(&sink);
+            D2D1_POINT_2F pts[12] = {P(cx - t, cy - e), P(cx + t, cy - e), P(cx + t, cy - t), P(cx + e, cy - t),
+                                     P(cx + e, cy + t), P(cx + t, cy + t), P(cx + t, cy + e), P(cx - t, cy + e),
+                                     P(cx - t, cy + t), P(cx - e, cy + t), P(cx - e, cy - t), P(cx - t, cy - t)};
+            sink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLines(pts + 1, 11);
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            sink->Release();
+            D2D1_MATRIX_3X2_F saved;
+            rt->GetTransform(&saved);
+            brush->SetColor(D2D1::ColorF(0, 0, 0, 0.45f * a));
+            rt->SetTransform(D2D1::Matrix3x2F::Translation(1, 1) * saved);
+            rt->FillGeometry(cross, brush);
+            rt->SetTransform(saved);
+            brush->SetColor(body);
+            rt->FillGeometry(cross, brush);
+            brush->SetColor(accent);
+            float in = 1.3f;  // keep the lit arm inside the outline
+            if (dirs & kUp) rt->FillRectangle(D2D1::RectF((cx - t + 0.6f) * k, (cy - e + in) * k, (cx + t - 0.6f) * k, (cy - t) * k), brush);
+            if (dirs & kDown) rt->FillRectangle(D2D1::RectF((cx - t + 0.6f) * k, (cy + t) * k, (cx + t - 0.6f) * k, (cy + e - in) * k), brush);
+            if (dirs & kLeft) rt->FillRectangle(D2D1::RectF((cx - e + in) * k, (cy - t + 0.6f) * k, (cx - t) * k, (cy + t - 0.6f) * k), brush);
+            if (dirs & kRight) rt->FillRectangle(D2D1::RectF((cx + t) * k, (cy - t + 0.6f) * k, (cx + e - in) * k, (cy + t - 0.6f) * k), brush);
+            brush->SetColor(stroke);
+            rt->DrawGeometry(cross, brush, 1.0f * k);
+            cross->Release();
+        }
+        if (f) f->Release();
+        x += H;
+    }
+    return x;
+}
+
 }  // namespace
 
 HudRenderer::~HudRenderer() {
@@ -136,6 +296,18 @@ void HudRenderer::Draw(ID2D1RenderTarget* rt, const HudStyle& s, const HudState&
         layout->GetMetrics(&m);
         layout->Release();
         return m.widthIncludingTrailingWhitespace / k;
+    };
+
+    auto measure = [&](const std::wstring& str, float size) {
+        IDWriteTextFormat* fmt = Format(s.fontFamily, size * k, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        IDWriteTextLayout* layout = nullptr;
+        if (!fmt || str.empty() ||
+            FAILED(dwrite_->CreateTextLayout(str.c_str(), (UINT32)str.size(), fmt, 2000, 200, &layout)))
+            return 0.0f;
+        DWRITE_TEXT_METRICS m{};
+        layout->GetMetrics(&m);
+        layout->Release();
+        return m.width / k;
     };
 
     if (vis > 0.001f) {
@@ -267,6 +439,21 @@ void HudRenderer::Draw(ID2D1RenderTarget* rt, const HudStyle& s, const HudState&
             bool afford = st.totalMeat < 0 || st.totalMeat >= st.recipeCost;
             text(buf, x0 + w + 10, kInfoY, kInfoSize, DWRITE_FONT_WEIGHT_NORMAL,
                  afford ? D2D1::ColorF(0.85f, 0.85f, 0.82f, a) : D2D1::ColorF(0.95f, 0.45f, 0.35f, a), 1.0f);
+        }
+        // ---- discreet controls hint, fades out while the recipe line shows ----
+        float hintAlpha = vis * (1.0f - (float)std::clamp(std::max(st.recipeAlpha, st.toastAlpha), 0.0, 1.0));
+        if (hintAlpha > 0.01f && st.showControls && (!st.controlKey.empty() || st.controlPad)) {
+            std::wstring name = st.recipeName;
+            std::transform(name.begin(), name.end(), name.begin(), ::towupper);
+            const float size = kInfoSize * 0.85f;
+            const float y = kInfoY + 1;
+            D2D1_COLOR_F dimText = D2D1::ColorF(0.85f, 0.85f, 0.82f, 0.55f * hintAlpha);
+            float hx = x0;
+            if (!name.empty())
+                hx += text(name, hx, y, size, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(white, 0.6f * hintAlpha), 1.2f) + 8;
+            GlyphStyle gs{s.empty, s.outline, s.fill, hintAlpha};
+            hx = DrawControls(rt, brush, gs, st.controlKey, st.controlPad, hx, kInfoY - 1, k, text, measure, dimText);
+            text(L"TAP NEXT  \u00B7  HOLD EAT", hx + 6, y, size, DWRITE_FONT_WEIGHT_NORMAL, dimText, 0.8f);
         }
     }
 

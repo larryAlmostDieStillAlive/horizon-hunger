@@ -66,6 +66,7 @@ struct HudStyle {
     bool showPercent = false;
     bool autoHide = false;
     double autoHideAbove = 95.0;
+    bool showControls = true;       // dim "tap/hold" hint under the bar
     std::wstring label = L"HUNGER";
     std::wstring fontFamily = L"Bahnschrift";
     Rgba fill{0.93f, 0.89f, 0.80f, 1.0f};
@@ -79,7 +80,7 @@ struct HudStyle {
 
 struct Config {
     // [Hunger]
-    double hoursToEmpty = 5.0;
+    double secondsToEmpty = 18000.0; // 5 h (legacy key: HoursToEmpty)
     double startHunger = 100.0;     // new game / save without a record
     double respawnHunger = 35.0;    // minimum after dying of starvation
     bool decayOnlyWhenFocused = true;
@@ -89,6 +90,7 @@ struct Config {
     // [Crafting]
     bool craftEnabled = true;
     int craftKey = 0x76;            // F7: tap = next recipe, hold = craft
+    int craftPadButtons = 0;        // XInput button mask, all held together; 0 = no gamepad
     double tapMaxSeconds = 0.30;    // shorter presses count as a tap
     double craftHoldSeconds = 2.5;  // hold time after the tap window
     double feedRatePerSecond = 5.0; // queued food fills the bar at this speed, like healing
@@ -142,6 +144,16 @@ std::vector<std::wstring> ValidateRecipes(const std::vector<RecipeConfig>& recip
 // Exposed for tests.
 bool ParsePointerChain(const std::wstring& text, PointerChain* out);
 bool ParseKey(const std::wstring& text, int* vk);
+// Display name of a key, e.g. "F7" ("" for none).
+std::wstring KeyName(int vk);
+// Gamepad buttons to hold together: "LB+DPadDown", Xbox or PlayStation names.
+// LT/RT (L2/R2) use bits above the XInput button word.
+constexpr int kPadLeftTrigger = 0x10000;
+constexpr int kPadRightTrigger = 0x20000;
+bool ParsePadButtons(const std::wstring& text, int* mask);
+std::wstring PadButtonsName(int mask);  // "LB+DOWN"
+// Craft controls for the HUD hint: "F7", "F7 / LB+DOWN" or "LB+DOWN".
+std::wstring ControlsName(const Config& c);
 bool ParseColor(const std::wstring& text, Rgba* out);
 bool ParseValueType(const std::wstring& text, ValueType* out);
 bool ParseGameMode(const std::wstring& text, GameMode* out);

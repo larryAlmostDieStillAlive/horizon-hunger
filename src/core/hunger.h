@@ -18,7 +18,7 @@ struct DebuffState {
 Tier TierFor(double hunger, const Config& config);
 DebuffState DebuffsFor(double hunger, const Config& config);
 
-// Hunger lost per second of active play (100 points over HoursToEmpty).
+// Hunger lost per second of active play (100 points over SecondsToEmpty).
 double DecayPerSecond(const Config& config);
 
 // Hunger value with a "heal over time" style feeding queue.

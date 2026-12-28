@@ -18,19 +18,47 @@ using namespace hunger;
 
 TEST(config_defaults_take_five_hours_to_empty) {
     Config c = ParseConfig(L"", nullptr);
-    CHECK_NEAR(c.hoursToEmpty, 5.0, 1e-9);
+    CHECK_NEAR(c.secondsToEmpty, 18000.0, 1e-9);
     CHECK_NEAR(DecayPerSecond(c) * 5 * 3600, 100.0, 1e-6);
+}
+
+TEST(config_seconds_to_empty_and_legacy_hours) {
+    CHECK_NEAR(ParseConfig(L"[Hunger]\nSecondsToEmpty=600\n", nullptr).secondsToEmpty, 600.0, 1e-9);
+    CHECK_NEAR(ParseConfig(L"[Hunger]\nHoursToEmpty=2\n", nullptr).secondsToEmpty, 7200.0, 1e-9);  // old ini
+    CHECK_NEAR(ParseConfig(L"[Hunger]\nHoursToEmpty=2\nSecondsToEmpty=60\n", nullptr).secondsToEmpty, 60.0, 1e-9);
+    std::vector<std::wstring> w;
+    CHECK_NEAR(ParseConfig(L"[Hunger]\nSecondsToEmpty=0\n", &w).secondsToEmpty, 1.0, 1e-9);
+    CHECK(w.size() == 1);
+}
+
+TEST(gamepad_buttons_xbox_and_playstation_names) {
+    int m = -1;
+    CHECK(ParsePadButtons(L"LB+DPadDown", &m) && m == (0x0100 | 0x0002));
+    CHECK(ParsePadButtons(L"l1 + dpaddown", &m) && m == (0x0100 | 0x0002));
+    CHECK(ParsePadButtons(L"Cross", &m) && m == 0x1000);
+    CHECK(ParsePadButtons(L"L2+R3", &m) && m == (kPadLeftTrigger | 0x0080));
+    CHECK(ParsePadButtons(L"none", &m) && m == 0);
+    CHECK(!ParsePadButtons(L"LB+Jump", &m));
+    CHECK(!ParsePadButtons(L"LB+", &m));
+    CHECK(PadButtonsName(0x0100 | 0x0002) == L"LB+DOWN");
+    Config c = ParseConfig(L"[Crafting]\nKey=F7\nGamepad=RB+Y\n", nullptr);
+    CHECK(c.craftPadButtons == (0x0200 | 0x8000));
+    CHECK(ControlsName(c) == L"F7 / RB+Y");
+    c.craftKey = 0;
+    CHECK(ControlsName(c) == L"RB+Y");
+    std::vector<std::wstring> w;
+    CHECK(ParseConfig(L"[Crafting]\nGamepad=Turbo\n", &w).craftPadButtons == 0 && w.size() == 1);
 }
 
 TEST(config_reads_values_case_insensitive_with_comments) {
     std::vector<std::wstring> w;
     Config c = ParseConfig(
-        L"[Hunger]\nHoursToEmpty = 8 ; long game\nKillAtZero=false\n"
+        L"[Hunger]\nSecondsToEmpty = 28800 ; long game\nKillAtZero=false\n"
         L"[crafting]\nkey=F6\nHoldSeconds=1.5\n"
         L"[RecipeMid]\nMeatCost=4\nRestore=64\n"
         L"[Hud]\nColorFull=#FF000080\n",
         &w);
-    CHECK_NEAR(c.hoursToEmpty, 8.0, 1e-9);
+    CHECK_NEAR(c.secondsToEmpty, 28800.0, 1e-9);
     CHECK(!c.killAtZero);
     CHECK(c.craftKey == VK_F6);
     CHECK_NEAR(c.craftHoldSeconds, 1.5, 1e-9);
@@ -43,8 +71,8 @@ TEST(config_reads_values_case_insensitive_with_comments) {
 
 TEST(config_invalid_value_warns_and_keeps_default) {
     std::vector<std::wstring> w;
-    Config c = ParseConfig(L"[Hunger]\nHoursToEmpty=lots\n", &w);
-    CHECK_NEAR(c.hoursToEmpty, 5.0, 1e-9);
+    Config c = ParseConfig(L"[Hunger]\nSecondsToEmpty=lots\n", &w);
+    CHECK_NEAR(c.secondsToEmpty, 18000.0, 1e-9);
     CHECK(w.size() == 1);
 }
 
@@ -92,7 +120,8 @@ TEST(shipped_ini_parses_cleanly_and_matches_defaults) {
     for (auto& m : w) std::printf("    warning: %ls\n", m.c_str());
     CHECK(w.empty());
     Config d;
-    CHECK_NEAR(c.hoursToEmpty, d.hoursToEmpty, 1e-9);
+    CHECK_NEAR(c.secondsToEmpty, d.secondsToEmpty, 1e-9);
+    CHECK(c.craftPadButtons == d.craftPadButtons && c.hud.showControls == d.hud.showControls);
     CHECK(c.craftKey == d.craftKey && c.reloadKey == d.reloadKey && c.debugKey == d.debugKey);
     CHECK_NEAR(c.feedRatePerSecond, d.feedRatePerSecond, 1e-9);
     for (int i = 0; i < 3; ++i) {

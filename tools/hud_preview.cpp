@@ -61,6 +61,23 @@ int wmain(int argc, wchar_t** argv) {
         s.totalMeat = meat;
     };
     add(L"Full", 100, [](HudState&) {});
+    add(L"Hungry, idle: controls hint", 45, [&](HudState& s) {
+        s.recipeName = cfg.recipes[0].name;
+        s.showControls = true;
+        s.controlKey = L"F7";
+        s.controlPad = 0x0100 | 0x0002;  // LB + d-pad down
+    });
+    add(L"Controls hint: other glyphs", 80, [&](HudState& s) {
+        s.recipeName = cfg.recipes[2].name;
+        s.showControls = true;
+        s.controlKey = L"MOUSE5";
+        s.controlPad = kPadRightTrigger | 0x8000 | 0x0080 | 0x0020;  // RT + Y + RS + View
+    });
+    add(L"Controls hint: face buttons", 80, [&](HudState& s) {
+        s.recipeName = cfg.recipes[1].name;
+        s.showControls = true;
+        s.controlPad = 0x1000 | 0x2000 | 0x4000 | 0x0010 | 0x0008;  // A B X Menu Right
+    });
     add(L"Satiated, recipe selected", 72, [&](HudState& s) { recipe(s, 0, 7); });
     add(L"Hungry, crafting Hearty Ration (60%)", 41, [&](HudState& s) { recipe(s, 1, 7); s.crafting = true; s.craftProgress = 0.6; });
     add(L"Very hungry, eating (pending +55)", 18, [&](HudState& s) { s.pending = 55; s.flash = 0.4; recipe(s, 1, 4); });

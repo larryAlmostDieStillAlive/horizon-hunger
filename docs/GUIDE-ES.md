@@ -97,6 +97,15 @@ gasta primero la de `[Meat1]`.
 - **F7, toque corto:** cambia de receta (Small Ration → Hearty Ration → Feast).
 - **F7, mantener presionada:** craftea la receta elegida. El anillo alrededor
   del ícono se completa; si sueltas antes, se cancela y no gastas carne.
+- **Joystick:** en `[Crafting] Gamepad` pon una combinación de botones que se
+  mantienen juntos, por ejemplo `LB+DPadDown` (o `L1+DPadDown` con nombres de
+  PlayStation). El `.ini` trae la lista completa de botones para copiar. Funciona
+  con mandos XInput (Xbox) y con mandos de PlayStation a través de Steam Input.
+- Debajo de la barra se ve la ración elegida y los íconos de la tecla o los
+  botones a usar (`[Hud] ShowControls = true`). Se ocultan junto con el resto
+  del HUD.
+- La duración del hambre se configura en segundos: `[Hunger] SecondsToEmpty`
+  (18000 = 5 horas).
 - La comida llena la barra **de a poco**, como la curación. La parte más clara
   de los bloques indica cuánto falta por llenarse.
 - Cocinar o craftear con carne dentro del propio juego también te alimenta.

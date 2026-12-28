@@ -114,6 +114,17 @@ A step-by-step guide in Spanish is in [docs/GUIDE-ES.md](docs/GUIDE-ES.md).
 | `F8` | Reload `HungerMod.ini` |
 | `F9` | Debug panel (game access, health, meat, save events) |
 
+**Gamepad:** set `[Crafting] Gamepad` to a button combo held together, e.g.
+`LB+DPadDown` (Xbox names) or `L1+DPadDown` (PlayStation names); the ini lists
+every button. It works with XInput pads, and with PlayStation pads through
+Steam Input. Tap and hold work exactly like the key.
+
+The HUD shows the selected ration and its controls as key / button glyphs under
+the bar (`[Hud] ShowControls`, on by default); it fades with the rest of the HUD.
+
+Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
+`HoursToEmpty` still work.
+
 ## Files in the game folder
 
 | File | What it is |

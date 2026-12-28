@@ -239,6 +239,89 @@ bool ParseKey(const std::wstring& text, int* vk) {
     return true;
 }
 
+std::wstring KeyName(int vk) {
+    if (vk <= 0) return L"";
+    if (vk >= VK_F1 && vk <= VK_F24) return L"F" + std::to_wstring(vk - VK_F1 + 1);
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::wstring(1, (wchar_t)vk);
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return L"NUM" + std::to_wstring(vk - VK_NUMPAD0);
+    static const std::map<int, std::wstring> named = {
+        {VK_INSERT, L"INS"}, {VK_DELETE, L"DEL"}, {VK_HOME, L"HOME"}, {VK_END, L"END"},
+        {VK_PRIOR, L"PGUP"}, {VK_NEXT, L"PGDN"}, {VK_TAB, L"TAB"}, {VK_SPACE, L"SPACE"},
+        {VK_CAPITAL, L"CAPS"}, {VK_LMENU, L"LALT"}, {VK_RMENU, L"RALT"}, {VK_LCONTROL, L"LCTRL"},
+        {VK_RCONTROL, L"RCTRL"}, {VK_LSHIFT, L"LSHIFT"}, {VK_RSHIFT, L"RSHIFT"},
+        {VK_XBUTTON1, L"MOUSE4"}, {VK_XBUTTON2, L"MOUSE5"}, {VK_MBUTTON, L"MMB"},
+    };
+    auto it = named.find(vk);
+    if (it != named.end()) return it->second;
+    wchar_t buf[8];
+    swprintf_s(buf, L"0x%02X", vk);
+    return buf;
+}
+
+namespace {
+struct PadButton {
+    int bit;
+    const wchar_t* display;
+    std::vector<const wchar_t*> names;  // accepted ini names, lower case
+};
+const std::vector<PadButton>& PadButtons() {
+    static const std::vector<PadButton> buttons = {
+        {0x0100, L"LB", {L"lb", L"l1"}},
+        {0x0200, L"RB", {L"rb", L"r1"}},
+        {kPadLeftTrigger, L"LT", {L"lt", L"l2"}},
+        {kPadRightTrigger, L"RT", {L"rt", L"r2"}},
+        {0x0040, L"LS", {L"ls", L"l3", L"leftstick"}},
+        {0x0080, L"RS", {L"rs", L"r3", L"rightstick"}},
+        {0x0020, L"VIEW", {L"back", L"view", L"select", L"share", L"create"}},
+        {0x0010, L"MENU", {L"start", L"menu", L"options"}},
+        {0x1000, L"A", {L"a", L"cross"}},
+        {0x2000, L"B", {L"b", L"circle"}},
+        {0x4000, L"X", {L"x", L"square"}},
+        {0x8000, L"Y", {L"y", L"triangle"}},
+        {0x0001, L"UP", {L"dpadup", L"up"}},
+        {0x0002, L"DOWN", {L"dpaddown", L"down"}},
+        {0x0004, L"LEFT", {L"dpadleft", L"left"}},
+        {0x0008, L"RIGHT", {L"dpadright", L"right"}},
+    };
+    return buttons;
+}
+}  // namespace
+
+bool ParsePadButtons(const std::wstring& text, int* mask) {
+    std::wstring t = Lower(Trim(text));
+    if (t.empty() || t == L"none" || t == L"0") { *mask = 0; return true; }
+    int m = 0;
+    size_t start = 0;
+    while (true) {
+        size_t plus = t.find(L'+', start);
+        std::wstring name = Trim(t.substr(start, plus == std::wstring::npos ? std::wstring::npos : plus - start));
+        name.erase(std::remove(name.begin(), name.end(), L' '), name.end());
+        bool found = false;
+        for (const PadButton& b : PadButtons())
+            for (const wchar_t* n : b.names)
+                if (name == n) { m |= b.bit; found = true; }
+        if (!found) return false;
+        if (plus == std::wstring::npos) break;
+        start = plus + 1;
+    }
+    *mask = m;
+    return true;
+}
+
+std::wstring PadButtonsName(int mask) {
+    std::wstring out;
+    for (const PadButton& b : PadButtons())
+        if (mask & b.bit) out += (out.empty() ? L"" : L"+") + std::wstring(b.display);
+    return out;
+}
+
+std::wstring ControlsName(const Config& c) {
+    std::wstring key = KeyName(c.craftKey);
+    std::wstring pad = c.craftPadButtons ? PadButtonsName(c.craftPadButtons) : L"";
+    if (!key.empty() && !pad.empty()) return key + L" / " + pad;
+    return key.empty() ? pad : key;
+}
+
 bool ParseColor(const std::wstring& text, Rgba* out) {
     std::wstring t = Trim(text);
     if (!t.empty() && t[0] == L'#') t = t.substr(1);
@@ -353,18 +436,25 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     auto ini = ParseIni(text);
     Reader r(ini, warnings);
 
-    r.Number(L"hunger", L"hourstoempty", &c.hoursToEmpty);
+    if (r.Raw(L"hunger", L"secondstoempty")) {
+        r.Number(L"hunger", L"secondstoempty", &c.secondsToEmpty);
+    } else if (r.Raw(L"hunger", L"hourstoempty")) {  // ini files from 1.0/1.1
+        double hours = c.secondsToEmpty / 3600.0;
+        r.Number(L"hunger", L"hourstoempty", &hours);
+        c.secondsToEmpty = hours * 3600.0;
+    }
     r.Number(L"hunger", L"starthunger", &c.startHunger);
     r.Number(L"hunger", L"respawnhunger", &c.respawnHunger);
     r.Boolean(L"hunger", L"decayonlywhenfocused", &c.decayOnlyWhenFocused);
     r.Boolean(L"hunger", L"killatzero", &c.killAtZero);
     r.Number(L"hunger", L"deathholdseconds", &c.deathHoldSeconds);
-    if (c.hoursToEmpty < 0.001) { r.Warn(L"[Hunger] HoursToEmpty too small, using 0.001"); c.hoursToEmpty = 0.001; }
+    if (c.secondsToEmpty < 1.0) { r.Warn(L"[Hunger] SecondsToEmpty too small, using 1"); c.secondsToEmpty = 1.0; }
     c.startHunger = std::clamp(c.startHunger, 0.0, 100.0);
     c.respawnHunger = std::clamp(c.respawnHunger, 1.0, 100.0);
 
     r.Boolean(L"crafting", L"enabled", &c.craftEnabled);
     r.Key(L"crafting", L"key", &c.craftKey);
+    r.Get(L"crafting", L"gamepad", &c.craftPadButtons, ParsePadButtons);
     r.Number(L"crafting", L"tapmaxseconds", &c.tapMaxSeconds);
     r.Number(L"crafting", L"holdseconds", &c.craftHoldSeconds);
     r.Number(L"crafting", L"feedratepersecond", &c.feedRatePerSecond);
@@ -430,6 +520,7 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Boolean(L"hud", L"showpercent", &h.showPercent);
     r.Boolean(L"hud", L"autohide", &h.autoHide);
     r.Number(L"hud", L"autohideabove", &h.autoHideAbove);
+    r.Boolean(L"hud", L"showcontrols", &h.showControls);
     r.Text(L"hud", L"label", &h.label);
     r.Text(L"hud", L"font", &h.fontFamily);
     r.Color(L"hud", L"colorfull", &h.fill);
