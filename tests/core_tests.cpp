@@ -99,8 +99,8 @@ TEST(gamepad_buttons_xbox_and_playstation_names) {
     c.craftKey = 0;
     CHECK(ControlsName(c) == L"RB+Y");
     std::vector<std::wstring> w;
-    CHECK(ParseConfig(L"[Crafting]\nGamepad=Turbo\n", &w).craftPadButtons == 0x0040 && w.size() == 1);
-    CHECK(ParseConfig(L"", nullptr).craftPadButtons == 0x0040);  // default: LS
+    CHECK(ParseConfig(L"[Crafting]\nGamepad=Turbo\n", &w).craftPadButtons == (0x0100 | 0x4000) && w.size() == 1);
+    CHECK(ParseConfig(L"", nullptr).craftPadButtons == (0x0100 | 0x4000));  // default: LB+X
     CHECK(ParseConfig(L"[Crafting]\nGamepad=none\n", nullptr).craftPadButtons == 0);
 }
 

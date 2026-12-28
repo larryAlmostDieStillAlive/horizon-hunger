@@ -165,7 +165,7 @@ weaken you or spend meat.
 | `F8` | Reload `HungerMod.ini` |
 | `F9` | Debug panel (game access, health, meat, save events) |
 
-**Gamepad:** `LS` (left stick click) by default. `[Crafting] Gamepad` takes a
+**Gamepad:** `LB+X` (PlayStation `L1+Square`) held together by default. `[Crafting] Gamepad` takes a
 button or a combo held together, e.g. `LB+DPadDown` (Xbox names) or `L1+DPadDown` (PlayStation names); the ini lists
 every button. It works with XInput pads, and with PlayStation pads through
 Steam Input. Tap and hold work exactly like the key.

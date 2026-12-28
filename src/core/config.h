@@ -162,7 +162,7 @@ struct Config {
     // [Crafting]
     bool craftEnabled = true;
     int craftKey = 0x76;            // F7: tap = next recipe, hold = craft
-    int craftPadButtons = 0x0040;   // XInput button mask, all held together (default LS); 0 = no gamepad
+    int craftPadButtons = 0x0100 | 0x4000;  // XInput button mask, all held together (default LB+X); 0 = no gamepad
     double tapMaxSeconds = 0.30;    // shorter presses count as a tap
     double craftHoldSeconds = 2.5;  // hold time after the tap window
     double feedRatePerSecond = 5.0; // queued food fills the bar at this speed, like healing
