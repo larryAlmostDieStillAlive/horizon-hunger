@@ -54,6 +54,10 @@ public:
     void Start(int diseaseIndex, double value);
     void Clear();
     bool JustCured() { bool c = cured_; cured_ = false; return c; }
+    // True once after a roll that found no disease (for the log).
+    bool JustRolled() { bool r = rolled_; rolled_ = false; return r; }
+    // Seconds of active play until the next roll (while healthy).
+    double SecondsToNextRoll() const { double s = config_.sickness.rollEveryMinutes * 60.0 - sinceRoll_; return s > 0 ? s : 0; }
 
 private:
     Config config_;
@@ -63,6 +67,7 @@ private:
     double pendingCure_ = 0.0;
     double sinceRoll_ = 0.0;
     bool cured_ = false;
+    bool rolled_ = false;
 };
 
 }  // namespace hunger

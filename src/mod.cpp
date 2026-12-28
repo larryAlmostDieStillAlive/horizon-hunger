@@ -371,6 +371,10 @@ private:
             Log(L"Sickness: caught %s (tier %d), cure: %s from %s", d.name.c_str(), d.tier, d.cure.name.c_str(),
                 d.source.c_str());
         }
+        if (sickness_.JustRolled())
+            Log(L"Sickness roll: no disease (chance T1 %.1f%% .. T4 %.1f%%), next in %.0f min of play",
+                DiseaseChance(cfg_, 1, model_.Value()) * 100, DiseaseChance(cfg_, 4, model_.Value()) * 100,
+                cfg_.sickness.rollEveryMinutes);
         if (sickness_.JustCured()) {
             Toast(L"CURED", false);
             Log(L"Sickness: cured");
@@ -521,8 +525,9 @@ private:
                 swprintf_s(buf, L"Sickness %.2f (-%.1f queued)  %s (tier %d)", sickness_.Value(), sickness_.PendingCure(),
                            d->name.c_str(), d->tier);
             else
-                swprintf_s(buf, L"Sickness: healthy   next roll: chance T1 %.1f%% .. T4 %.1f%%",
-                           DiseaseChance(cfg_, 1, model_.Value()) * 100, DiseaseChance(cfg_, 4, model_.Value()) * 100);
+                swprintf_s(buf, L"Sickness: healthy   next roll in %.0f s of play: chance T1 %.1f%% .. T4 %.1f%%",
+                           sickness_.SecondsToNextRoll(), DiseaseChance(cfg_, 1, model_.Value()) * 100,
+                           DiseaseChance(cfg_, 4, model_.Value()) * 100);
             h.debugLines.push_back(buf);
             swprintf_s(buf, L"Hunger %.2f (+%.1f queued)  %s  decay %s", model_.Value(), model_.Pending(),
                        TierName(h.tier),

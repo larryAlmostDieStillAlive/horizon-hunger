@@ -631,6 +631,20 @@ TEST(disease_chance_grows_per_missing_hunger_block) {
     CHECK_NEAR(DiseaseChance(k, 1, 75), 0.10 * 4, 1e-12);
 }
 
+TEST(sickness_roll_countdown_runs_only_while_playing_and_reports_each_roll) {
+    Config c = ParseConfig(L"[Sickness]\nRollEveryMinutes = 1\n", nullptr);
+    SicknessModel m(c, [] { return 0.999; });  // every roll misses
+    CHECK_NEAR(m.SecondsToNextRoll(), 60, 1e-9);
+    m.Tick(20, true, 100);
+    CHECK_NEAR(m.SecondsToNextRoll(), 40, 1e-9);
+    m.Tick(500, false, 100);                   // game in the background or a menu: the timer waits
+    CHECK_NEAR(m.SecondsToNextRoll(), 40, 1e-9);
+    CHECK(!m.JustRolled());
+    m.Tick(40, true, 100);
+    CHECK(m.JustRolled() && !m.JustRolled());  // reported once
+    CHECK(!m.Sick() && std::fabs(m.SecondsToNextRoll() - 60) < 1e-9);
+}
+
 TEST(sickness_rolls_every_five_minutes_rises_and_is_cured_by_medicine) {
     Config c = ParseConfig(L"[Crafting]\nFeedRatePerSecond = 0\n", nullptr);
     std::vector<double> rolls;

@@ -101,8 +101,8 @@ struct SicknessConfig {
 };
 
 struct HudStyle {
-    double posX = 0.028;            // fraction of the game client width
-    double posY = 0.118;            // fraction of the game client height
+    double posX = 0.024;            // fraction of the game client width (blocks start under the health bar)
+    double posY = 0.070;            // fraction of the game client height (just below the health bar)
     double scale = 1.0;             // multiplied by (client height / 1080)
     int blocks = 10;
     bool showLabel = true;

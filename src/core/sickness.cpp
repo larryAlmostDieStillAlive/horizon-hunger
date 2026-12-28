@@ -167,6 +167,7 @@ int SicknessModel::Tick(double dt, bool active, double hunger) {
         Start(pick, config_.sickness.startSickness);
         return pick;
     }
+    rolled_ = true;
     return -1;
 }
 
