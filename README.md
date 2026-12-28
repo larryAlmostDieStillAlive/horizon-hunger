@@ -43,6 +43,10 @@ right machine part, or it kills her. Both bars are stored per save.
   | 60 – 90 | 1 Wild Meat + 1 green meat + 1 Rich Meat |
   | 90 and up | 1 Fiberzest only (the game's only purple food) |
 
+  On top of that, a Hearty Ration always asks for 1 Rich Meat and a Feast for
+  1 Fiberzest, if the portion doesn't already have it (`AlwaysAsk` in each
+  `[Recipe*]`). The Small Ration only follows the bar.
+
   The HUD shows the exact cost and how many rations you can afford.
   `[Crafting] CostCoefficient` multiplies what every ration and medicine dose
   asks for (rounded to whole items, never below 1).

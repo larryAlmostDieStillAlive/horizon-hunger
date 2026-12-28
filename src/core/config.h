@@ -44,6 +44,11 @@ struct RecipeConfig {
     bool enabled = true;
     int meatCost = 1;
     double restore = 15.0;
+    // Food rank this recipe always asks for, whatever the hunger bar says:
+    // 0 none, 1 green, 2 blue, 3 purple. Added once per craft (x AlwaysAskCount)
+    // when the bar's portion does not already include it.
+    int alwaysAsk = 0;
+    int alwaysAskCount = 1;
     double PerMeat() const { return meatCost > 0 ? restore / meatCost : 0.0; }
 };
 
@@ -179,8 +184,8 @@ struct Config {
     // [RecipeLow] [RecipeMid] [RecipeHigh]
     std::vector<RecipeConfig> recipes = {
         {L"Small Ration", true, 1, 15.0},
-        {L"Hearty Ration", true, 3, 55.0},
-        {L"Feast", true, 5, 100.0},
+        {L"Hearty Ration", true, 3, 55.0, 2},
+        {L"Feast", true, 5, 100.0, 3},
     };
 
     // [Food], [Sickness]

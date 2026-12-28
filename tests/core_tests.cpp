@@ -687,17 +687,43 @@ TEST(cost_coefficient_scales_every_craft_in_whole_items) {
         for (const auto& p : options[recipe].parts) s += std::to_wstring(p.count) + L";";
         return s;
     };
-    CHECK(counts(2.0, 75, 2) == L"10;10;10;");  // Feast: 5 portions x 2
-    CHECK(counts(1.5, 25, 1) == L"5;");         // 3 x 1.5 = 4.5 -> 5 (rounded, whole items)
+    CHECK(counts(2.0, 75, 2) == L"10;10;10;2;");  // Feast: 5 portions x 2, + purple 1 x 2
+    CHECK(counts(1.5, 25, 1) == L"5;2;");       // 3 x 1.5 = 4.5 -> 5 (rounded, whole items), + blue
     CHECK(counts(1.5, 25, 0) == L"2;");         // 1 x 1.5 = 1.5 -> 2
-    CHECK(counts(0.3, 25, 1) == L"1;");         // 3 x 0.3 = 0.9 -> 1
-    CHECK(counts(0.0, 25, 2) == L"1;");         // 0 never makes a craft free: at least 1
-    CHECK(counts(-3.0, 25, 2) == L"1;");
+    CHECK(counts(0.3, 25, 1) == L"1;1;");         // 3 x 0.3 = 0.9 -> 1
+    CHECK(counts(0.0, 25, 2) == L"1;1;");         // 0 never makes a craft free: at least 1
+    CHECK(counts(-3.0, 25, 2) == L"1;1;");
     Config c = ParseConfig(L"[Crafting]\nCostCoefficient=0.5\n", nullptr);
     auto shards = MedicineOptions(c, 1, 7, L"Metal Shards");  // medicine too: 50/100/200 x 0.5
     CHECK(shards[0].parts[0].count == 25 && shards[1].parts[0].count == 50 && shards[2].parts[0].count == 100);
     auto purple = MedicineOptions(c, 4, 7, L"X");              // 1/2/3 x 0.5 = 0.5/1/1.5 -> 1/1/2
     CHECK(purple[0].parts[0].count == 1 && purple[1].parts[0].count == 1 && purple[2].parts[0].count == 2);
+}
+
+// Hearty always asks for blue food, Feast always for purple; Small follows the bar only.
+TEST(bigger_rations_always_ask_for_better_food) {
+    Config c = ParseConfig(L"", nullptr);
+    struct WatchAll : MeatInventory {
+        std::vector<int> counts;
+        int MeatTypes() const override { return (int)counts.size(); }
+        std::optional<int> Count(int i) override { return counts[i]; }
+        bool SetCount(int i, int v) override { counts[i] = v; return true; }
+    } inv;
+    inv.counts.assign(c.meatItems.size(), 0);
+    auto labels = [&](double hunger, int recipe) {
+        std::wstring s;
+        auto o = FoodOptions(c, hunger, inv);
+        for (const auto& p : o[recipe].parts) s += p.label + L"x" + std::to_wstring(p.count) + L";";
+        return s;
+    };
+    CHECK(labels(25, 0) == L"Wild Meatx1;");                         // Small: unchanged
+    CHECK(labels(25, 1) == L"Wild Meatx3;Rich Meatx1;");             // Hearty: + blue
+    CHECK(labels(25, 2) == L"Wild Meatx5;Fiberzestx1;");             // Feast: + purple
+    CHECK(labels(75, 1) == L"Wild Meatx3;green meatx3;Rich Meatx3;"); // blue already there
+    CHECK(labels(95, 2) == L"Fiberzestx5;");                         // purple already there
+    Config off = ParseConfig(L"[RecipeHigh]\nAlwaysAsk=none\n[RecipeMid]\nAlwaysAsk=purple\nAlwaysAskCount=2\n", nullptr);
+    c = off;
+    CHECK(labels(25, 2) == L"Wild Meatx5;" && labels(25, 1) == L"Wild Meatx3;Fiberzestx2;");
 }
 
 TEST(food_ingredients_follow_hunger_level) {
@@ -717,9 +743,9 @@ TEST(food_ingredients_follow_hunger_level) {
     };
     // Last 3 blocks: white meat only. Low = 1 portion, Mid = 3, High = 5.
     auto low = FoodOptions(c, 25, inv);
-    CHECK(low.size() == 3 && labels(low[0]) == L"Wild Meatx1;" && labels(low[1]) == L"Wild Meatx3;");
+    CHECK(low.size() == 3 && labels(low[0]) == L"Wild Meatx1;" && labels(low[1]) == L"Wild Meatx3;Rich Meatx1;");
     CHECK(labels(FoodOptions(c, 45, inv)[0]) == L"Wild Meatx1;green meatx1;");
-    CHECK(labels(FoodOptions(c, 75, inv)[2]) == L"Wild Meatx5;green meatx5;Rich Meatx5;");
+    CHECK(labels(FoodOptions(c, 75, inv)[2]) == L"Wild Meatx5;green meatx5;Rich Meatx5;Fiberzestx1;");
     CHECK(labels(FoodOptions(c, 95, inv)[0]) == L"Fiberzestx1;");  // last blocks: purple only
 
     // Any green meat counts; the first one you have is used.

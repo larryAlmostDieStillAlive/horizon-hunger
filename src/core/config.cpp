@@ -477,6 +477,14 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
         r.Boolean(recipeSections[i], L"enabled", &rc.enabled);
         r.Integer(recipeSections[i], L"meatcost", &rc.meatCost);
         r.Number(recipeSections[i], L"restore", &rc.restore);
+        r.Get(recipeSections[i], L"alwaysask", &rc.alwaysAsk, [](const std::wstring& t, int* out) {
+            const wchar_t* names[] = {L"none", L"green", L"blue", L"purple"};
+            for (int k = 0; k < 4; ++k)
+                if (_wcsicmp(Trim(t).c_str(), names[k]) == 0) { *out = k; return true; }
+            return false;
+        });
+        r.Integer(recipeSections[i], L"alwaysaskcount", &rc.alwaysAskCount);
+        rc.alwaysAskCount = std::clamp(rc.alwaysAskCount, 1, 99);
         rc.meatCost = std::clamp(rc.meatCost, 1, 99);
         rc.restore = std::clamp(rc.restore, 0.0, 100.0);
     }

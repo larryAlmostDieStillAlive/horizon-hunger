@@ -68,6 +68,9 @@ bool PlanCost(const CraftOption& option, MeatInventory& inv, std::vector<int>* t
 std::vector<CraftOption> FoodOptions(const Config& c, double hunger, MeatInventory& inv) {
     bool native = inv.MeatTypes() == (int)c.meatItems.size() && !c.meatItems.empty();
     std::vector<Ingredient> portion;
+    const std::vector<ItemId>* ranks[4] = {nullptr, &c.food.green, &c.food.blue, &c.food.purple};
+    const wchar_t* rankLabels[4] = {L"", L"green meat", L"blue meat", L"purple food"};
+    std::vector<int> portionRanks;  // which ranks the bar's portion already has
     if (native) {
         const FoodConfig& f = c.food;
         auto add = [&](const std::vector<ItemId>& list, const wchar_t* label) {
@@ -75,6 +78,8 @@ std::vector<CraftOption> FoodOptions(const Config& c, double hunger, MeatInvento
             g.anyOf = IndicesOf(c, list);
             g.label = list.size() == 1 ? list[0].name : label;
             portion.push_back(g);
+            for (int k = 1; k < 4; ++k)
+                if (&list == ranks[k]) portionRanks.push_back(k);
         };
         if (hunger < f.whiteOnlyBelow) add(f.white, L"white meat");
         else if (hunger < f.greenBelow) { add(f.white, L"white meat"); add(f.green, L"green meat"); }
@@ -96,6 +101,15 @@ std::vector<CraftOption> FoodOptions(const Config& c, double hunger, MeatInvento
         o.amount = rc.restore;
         for (Ingredient g : portion) {
             g.count = ScaledCount(g.count * rc.meatCost, c.costCoefficient);  // MeatCost = portions
+            o.parts.push_back(g);
+        }
+        int rank = rc.alwaysAsk;
+        if (native && rank >= 1 && rank <= 3 && !ranks[rank]->empty() &&
+            std::find(portionRanks.begin(), portionRanks.end(), rank) == portionRanks.end()) {
+            Ingredient g;
+            g.anyOf = IndicesOf(c, *ranks[rank]);
+            g.label = ranks[rank]->size() == 1 ? (*ranks[rank])[0].name : rankLabels[rank];
+            g.count = ScaledCount(rc.alwaysAskCount, c.costCoefficient);
             o.parts.push_back(g);
         }
         out.push_back(o);
