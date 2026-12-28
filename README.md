@@ -1,9 +1,12 @@
-# HungerMod — survival hunger for Horizon Forbidden West (PC)
+# Horizon Hunger — survival hunger and sickness for Horizon Forbidden West (PC)
 
 A hunger bar for Aloy. It drains slowly while you play (5 hours from full to
-empty by default), you craft rations from the meat in your inventory to refill
-it, hunger makes you weaker, and an empty bar kills you. The bar's value is
-stored per save, so loading a save brings back the hunger you had.
+empty by default), you craft rations from the food in your inventory to refill
+it, hunger makes you weaker, and an empty bar kills you. Now and then Aloy also
+catches one of 148 diseases: a second bar fills up until you cure it with the
+right machine part, or it kills her. Both bars are stored per save.
+
+(The files keep their old names: `winmm.dll`, `HungerMod.ini`, `HungerMod.log`.)
 
 ![HUD preview](docs/hud_preview.png)
 
@@ -14,16 +17,42 @@ stored per save, so loading a save brings back the hunger you had.
   hungrier and pulses when you are starving.
 - **Ration crafting** with one key (`F7`): **tap** to pick a recipe, **hold** to
   craft it. A ring fills like the game's own "hold to craft" prompts, and
-  letting go early cancels without spending meat.
+  letting go early cancels without spending anything.
 
-  | Recipe | Meat | Hunger | Per meat |
+  | Recipe | Portions | Hunger | Per portion |
   |---|---|---|---|
   | Small Ration | 1 | +15 | 15 |
   | Hearty Ration | 3 | +55 | 18.3 |
   | Feast | 5 | +100 | 20 |
 
-  Bigger recipes always give more hunger per meat. The mod warns in its log if
-  an edited ini breaks that rule.
+  Bigger recipes always give more hunger per portion. The mod warns in its log
+  if an edited ini breaks that rule.
+- **What a portion costs depends on how hungry you are** (`[Food]`):
+
+  | Hunger | One portion |
+  |---|---|
+  | below 30 (last 3 blocks) | 1 Wild Meat |
+  | 30 – 60 | 1 Wild Meat + 1 green meat (bird, mutton, fish, scorpion...) |
+  | 60 – 90 | 1 Wild Meat + 1 green meat + 1 Rich Meat |
+  | 90 and up | 1 Fiberzest only (the game's only purple food) |
+
+  The HUD shows the exact cost and how many rations you can afford.
+- **Sickness** (`[Sickness]`): every 5 minutes of play there is a chance to catch
+  a disease. With a full stomach it is 5% for an easy one (tier 1) down to 1%
+  for the hardest (tier 4), and every missing hunger block multiplies the
+  chance by 1.05. A sick Aloy gets a second bar that fills over 2 – 6 hours:
+
+  | Tier | Diseases | Cure | Doses (Light / Strong / Full) |
+  |---|---|---|---|
+  | 1 | 3 | Metal Shards | 50 / 100 / 200 shards |
+  | 2 | 46 | a green machine part (circulators...) | 1 / 2 / 4 |
+  | 3 | 45 | a blue part (from machines and humans) | 1 / 2 / 4 |
+  | 4 | 54 | a purple part (apex machines, endgame) | 1 / 2 / 3 |
+
+  While sick, tapping the craft key also cycles the medicine doses. The HUD names
+  the cure and where to get it. Sickness debuffs work like hunger ones, the
+  worse of the two applies, and a full bar kills (you respawn still sick at 50).
+  The full list is in [docs/SICKNESS-TABLE.md](docs/SICKNESS-TABLE.md).
 - **Gradual feeding**, like healing: crafted food fills the bar at
   `FeedRatePerSecond`, and the incoming amount shows as a lighter preview.
 - **Meat spent by the game** (cooking, crafting) also feeds you.
@@ -36,9 +65,10 @@ stored per save, so loading a save brings back the hunger you had.
   | Starving | < 10 | 40% | 2% of max per minute | red vignette |
 
   The drain never takes health below `DrainFloor`. Only an empty bar kills.
-- **Death at 0**. After you respawn, hunger is set to at least `RespawnHunger`.
-- **Hunger saved with the game**: every save file gets its own hunger value in
-  `HungerMod_state.ini`. The game's saves are never modified.
+- **Death at 0**. The last block holds health at 1 HP; when it runs out Aloy
+  dies. After you respawn, hunger is set to at least `RespawnHunger`.
+- **Hunger and sickness saved with the game**: every save file gets its own
+  values in `HungerMod_state.ini`. The game's saves are never modified.
 - **Everything is configurable** in `HungerMod.ini`. Press `F8` in game to
   reload it.
 
@@ -122,8 +152,8 @@ A step-by-step guide in Spanish is in [docs/GUIDE-ES.md](docs/GUIDE-ES.md).
 
 | Key | Action |
 |---|---|
-| `F7` tap | Select the next ration recipe |
-| `F7` hold | Craft the selected recipe |
+| `F7` tap | Select the next ration (and, while sick, medicine dose) |
+| `F7` hold | Craft it |
 | `F8` | Reload `HungerMod.ini` |
 | `F9` | Debug panel (game access, health, meat, save events) |
 
@@ -145,7 +175,7 @@ Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
 | `winmm.dll` | The mod (a proxy that forwards everything to `winmm_orig.dll`) |
 | `winmm_orig.dll` | Copy of Windows' `winmm.dll` |
 | `HungerMod.ini` | Settings |
-| `HungerMod_state.ini` | Hunger per save file (delete it to reset) |
+| `HungerMod_state.ini` | Hunger and sickness per save file (delete it to reset) |
 | `HungerMod.log` | Log of the last session. Read it first when something does not work |
 
 ## How it works
@@ -171,7 +201,10 @@ Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
   screens pause it).
 - Selling or dropping meat counts as "meat used by the game" and feeds you a
   little. Set `FeedOnGameMeatUse = false` if you mind.
-- There is no eating animation. The engine offers no way to trigger one from a mod.
+- There is no eating animation yet.
+- Medicine needs automatic game access (the pointer fallback only knows meat).
+- Item IDs are verified for game version 1.0.37.0. Metal Shards as a cure has
+  not been tested in game yet.
 
 ## Building
 
@@ -180,13 +213,13 @@ comes with them.
 
 ```powershell
 .\build.ps1      # configure, build (Release x64) and run all tests
-.\package.ps1    # build + test + dist\HungerMod-v<version>.zip
+.\package.ps1    # build + test + dist\HorizonHunger-v<version>.zip
 ```
 
 Tests:
 
-- `hunger_tests`: config parsing, hunger model, recipes, crafting and the save
-  registry.
+- `hunger_tests`: config parsing, hunger model, recipes, food by hunger level,
+  crafting, the disease table, sickness and the save registry.
 - `save_monitor_tests`: real file APIs through the hooks.
 - `native_tests`: the game-job logic against fake engine structures with the
   real layout, and the signatures against the real `HorizonForbiddenWest.exe`
@@ -201,5 +234,7 @@ Tests:
 [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (see
 `THIRD_PARTY_NOTICES.md`). Engine structure offsets and item IDs come from the
 public research in [hfw-gameplay-tweaks](https://github.com/nukem9/hfw-gameplay-tweaks)
-by Nukem (no code reused). Not affiliated with Guerrilla Games or Sony
+by Nukem (only the facts: offsets and item name → ID pairs; no code reused).
+Item names and sources were checked against the
+[Game8 wiki](https://game8.co/games/Horizon-Forbidden-West/archives/368714). Not affiliated with Guerrilla Games or Sony
 Interactive Entertainment.
