@@ -44,6 +44,10 @@ struct CraftEvent {
 
 int TotalMeat(MeatInventory& inventory);
 
+// Items one craft asks for: count x [Crafting] CostCoefficient, rounded to a
+// whole number and never below 1 (a coefficient of 0 does not make crafts free).
+int ScaledCount(int count, double coefficient);
+
 // Pieces to take per inventory index to pay for `option`; false when short.
 // `have` (optional) receives how many portions of the option you could pay for.
 bool PlanCost(const CraftOption& option, MeatInventory& inventory, std::vector<int>* take, int* have = nullptr);

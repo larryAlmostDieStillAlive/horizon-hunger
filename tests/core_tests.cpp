@@ -48,6 +48,22 @@ TEST(last_block_drains_health_to_one) {
     CHECK_NEAR(hp, 1.0, 1e-6);
 }
 
+TEST(last_block_slides_health_down_to_one_instead_of_at_once) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK_NEAR(c.lastBlockSeconds, 10.0, 1e-9);
+    CHECK_NEAR(ParseConfig(L"[Debuffs]\nLastBlockSeconds=4\n", nullptr).lastBlockSeconds, 4.0, 1e-9);
+    double hp = 800.0;
+    hp = LastBlockHealth(hp, 800.0, 1.0 / 30.0, c.lastBlockSeconds);
+    CHECK(hp > 700.0);                      // one frame: a small step, not 1 HP
+    for (int i = 0; i < 30 * 5 - 1; ++i) hp = LastBlockHealth(hp, 800.0, 1.0 / 30.0, c.lastBlockSeconds);
+    CHECK_NEAR(hp, 400.0, 1e-6);            // halfway after 5 s
+    for (int i = 0; i < 30 * 6; ++i) hp = LastBlockHealth(hp, 800.0, 1.0 / 30.0, c.lastBlockSeconds);
+    CHECK_NEAR(hp, 1.0, 1e-9);              // reaches 1 HP and stays there
+    CHECK_NEAR(LastBlockHealth(0.5, 800.0, 1.0, 10.0), 0.5, 1e-9);   // never raises health
+    CHECK_NEAR(LastBlockHealth(300.0, 0.0, 1.0, 10.0), 270.0, 1e-9); // unknown max: rate from current health
+    CHECK_NEAR(LastBlockHealth(300.0, 800.0, 1.0, 0.0), 1.0, 1e-9);  // 0 = at once, as before
+}
+
 TEST(decay_waits_for_start_delay_after_loading) {
     Config c = ParseConfig(L"", nullptr);
     CHECK_NEAR(c.startDelaySeconds, 15.0, 1e-9);
@@ -528,6 +544,35 @@ TEST(config_reads_game_mode_and_watches_food_and_cures) {
 }
 
 // ---------- food by hunger level ----------
+
+TEST(cost_coefficient_scales_every_craft_in_whole_items) {
+    CHECK_NEAR(ParseConfig(L"", nullptr).costCoefficient, 1.0, 1e-9);
+    struct WatchAll : MeatInventory {
+        std::vector<int> counts;
+        int MeatTypes() const override { return (int)counts.size(); }
+        std::optional<int> Count(int i) override { return counts[i]; }
+        bool SetCount(int i, int v) override { counts[i] = v; return true; }
+    } inv;
+    auto counts = [&](double coef, double hunger, int recipe) {
+        Config c = ParseConfig(L"[Crafting]\nCostCoefficient=" + std::to_wstring(coef) + L"\n", nullptr);
+        inv.counts.assign(c.meatItems.size(), 0);
+        std::wstring s;
+        auto options = FoodOptions(c, hunger, inv);  // keep it alive while iterating its parts
+        for (const auto& p : options[recipe].parts) s += std::to_wstring(p.count) + L";";
+        return s;
+    };
+    CHECK(counts(2.0, 75, 2) == L"10;10;10;");  // Feast: 5 portions x 2
+    CHECK(counts(1.5, 25, 1) == L"5;");         // 3 x 1.5 = 4.5 -> 5 (rounded, whole items)
+    CHECK(counts(1.5, 25, 0) == L"2;");         // 1 x 1.5 = 1.5 -> 2
+    CHECK(counts(0.3, 25, 1) == L"1;");         // 3 x 0.3 = 0.9 -> 1
+    CHECK(counts(0.0, 25, 2) == L"1;");         // 0 never makes a craft free: at least 1
+    CHECK(counts(-3.0, 25, 2) == L"1;");
+    Config c = ParseConfig(L"[Crafting]\nCostCoefficient=0.5\n", nullptr);
+    auto shards = MedicineOptions(c, 1, 7, L"Metal Shards");  // medicine too: 50/100/200 x 0.5
+    CHECK(shards[0].parts[0].count == 25 && shards[1].parts[0].count == 50 && shards[2].parts[0].count == 100);
+    auto purple = MedicineOptions(c, 4, 7, L"X");              // 1/2/3 x 0.5 = 0.5/1/1.5 -> 1/1/2
+    CHECK(purple[0].parts[0].count == 1 && purple[1].parts[0].count == 1 && purple[2].parts[0].count == 2);
+}
 
 TEST(food_ingredients_follow_hunger_level) {
     Config c = ParseConfig(L"", nullptr);

@@ -20,6 +20,17 @@ DebuffState DebuffsFor(double hunger, const Config& config);
 // Hunger held by one HUD block (100 / blocks): below it only the last block is left.
 inline double LastBlockSize(const Config& c) { return 100.0 / (c.hud.blocks > 0 ? c.hud.blocks : 10); }
 
+// Health for this frame while a bar is in its last block: it slides down to
+// 1 HP, a full health bar taking `seconds` (0 = at once). Never raises health.
+// Without a known max health the rate comes from the current health.
+inline double LastBlockHealth(double health, double maxHealth, double dtSeconds, double seconds) {
+    if (health <= 1.0) return health;
+    if (seconds <= 0.0) return 1.0;
+    double rate = (maxHealth > 0.0 ? maxHealth : health) / seconds;
+    double next = health - rate * dtSeconds;
+    return next < 1.0 ? 1.0 : next;
+}
+
 // Hunger lost per second of active play (100 points over SecondsToEmpty).
 double DecayPerSecond(const Config& config);
 

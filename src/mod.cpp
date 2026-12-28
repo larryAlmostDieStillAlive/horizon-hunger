@@ -233,11 +233,12 @@ private:
         // Applied by the backend against the live health and real elapsed time
         // (native mode applies them on the game thread, between our reads).
         access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, cfg_.drainFloorFraction, maxHp);
-        // Last block of either bar: Aloy is held at 1 HP (what the game's SetHealth(0) does);
-        // an empty hunger bar or a full sickness bar kills.
+        // Last block of either bar: Aloy's health slides quickly down to 1 HP and is held
+        // there (the game's SetHealth(0) stops at 1); an empty hunger bar or a full sickness bar kills.
         bool lastHunger = !model_.IsEmpty() && model_.Value() < LastBlockSize(cfg_);
         bool lastSick = sickness_.Sick() && !sickness_.IsFull() && sickness_.Value() > 100.0 - LastBlockSize(cfg_);
-        if ((lastHunger || lastSick) && !awaitingRespawn_ && hp && *hp > 1.0) access_->LowerHealthTo(1.0);
+        if ((lastHunger || lastSick) && !awaitingRespawn_ && hp && *hp > 1.0)
+            access_->LowerHealthTo(LastBlockHealth(*hp, maxHp, dt, cfg_.lastBlockSeconds));
         HandleDeath(hp, maxHp);
 
         // ---- timers ----

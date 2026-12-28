@@ -37,6 +37,8 @@ right machine part, or it kills her. Both bars are stored per save.
   | 90 and up | 1 Fiberzest only (the game's only purple food) |
 
   The HUD shows the exact cost and how many rations you can afford.
+  `[Crafting] CostCoefficient` multiplies what every ration and medicine dose
+  asks for (rounded to whole items, never below 1).
 - **Sickness** (`[Sickness]`): every 5 minutes of play there is a chance to catch
   a disease. With a full stomach it is 5% for an easy one (tier 1) down to 1%
   for the hardest (tier 4), and every missing hunger block multiplies the
@@ -65,8 +67,9 @@ right machine part, or it kills her. Both bars are stored per save.
   | Starving | < 10 | 40% | 2% of max per minute | red vignette |
 
   The drain never takes health below `DrainFloor`. Only an empty bar kills.
-- **Death at 0**. The last block holds health at 1 HP; when it runs out Aloy
-  dies. After you respawn, hunger is set to at least `RespawnHunger`.
+- **Death at 0**. In the last block health slides quickly down to 1 HP
+  (`LastBlockSeconds`, 10 s from full health) and stays there; when the block
+  runs out Aloy dies. After you respawn, hunger is set to at least `RespawnHunger`.
 - **Hunger and sickness saved with the game**: every save file gets its own
   values in `HungerMod_state.ini`. The game's saves are never modified.
 - **Everything is configurable** in `HungerMod.ini`. Press `F8` in game to

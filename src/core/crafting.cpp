@@ -1,6 +1,7 @@
 #include "core/crafting.h"
 
 #include <algorithm>
+#include <cmath>
 #include <climits>
 
 namespace hunger {
@@ -26,6 +27,11 @@ std::vector<int> IndicesOf(const Config& c, const std::vector<ItemId>& list) {
 }
 
 }  // namespace
+
+int ScaledCount(int count, double coefficient) {
+    double scaled = std::round(count * coefficient);
+    return scaled < 1.0 ? 1 : (int)std::min(scaled, 1e6);
+}
 
 bool PlanCost(const CraftOption& option, MeatInventory& inv, std::vector<int>* take, int* have) {
     int n = inv.MeatTypes();
@@ -89,7 +95,7 @@ std::vector<CraftOption> FoodOptions(const Config& c, double hunger, MeatInvento
         o.recipe = r;
         o.amount = rc.restore;
         for (Ingredient g : portion) {
-            g.count *= rc.meatCost;  // MeatCost = portions
+            g.count = ScaledCount(g.count * rc.meatCost, c.costCoefficient);  // MeatCost = portions
             o.parts.push_back(g);
         }
         out.push_back(o);
@@ -109,7 +115,7 @@ std::vector<CraftOption> MedicineOptions(const Config& c, int tier, int cure, co
         o.amount = dose.cure;
         Ingredient g;
         g.anyOf = {cure};
-        g.count = dose.count;
+        g.count = ScaledCount(dose.count, c.costCoefficient);
         g.label = cureName;
         o.parts.push_back(g);
         out.push_back(o);

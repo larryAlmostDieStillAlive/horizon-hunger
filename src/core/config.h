@@ -149,6 +149,7 @@ struct Config {
     bool feedOnGameMeatUse = true;  // meat spent by the game itself feeds you
     double gameMeatUseRestorePerMeat = 15.0;
     int maxDetectedMeatPerEvent = 10;
+    double costCoefficient = 1.0;   // every food and medicine cost x this, rounded, at least 1
     // [RecipeLow] [RecipeMid] [RecipeHigh]
     std::vector<RecipeConfig> recipes = {
         {L"Small Ration", true, 1, 15.0},
@@ -177,6 +178,7 @@ struct Config {
     TierConfig veryHungry{25.0, 0.65, 0.0, false};
     TierConfig starving{10.0, 0.40, 2.0, true};
     double drainFloorFraction = 0.05;
+    double lastBlockSeconds = 10.0;  // last block: seconds to slide from full health to 1 HP (0 = at once)
 
     // [Meat1..Meat8]
     std::vector<MeatConfig> meats;
