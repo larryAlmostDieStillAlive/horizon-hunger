@@ -130,7 +130,7 @@ struct HudStyle {
 
 struct Config {
     // [Hunger]
-    double secondsToEmpty = 18000.0; // 5 h (legacy key: HoursToEmpty)
+    double secondsToEmpty = 24000.0; // 6 h 40 min: one of 10 blocks every 40 min (legacy key: HoursToEmpty)
     double startHunger = 100.0;     // new game / save without a record
     double respawnHunger = 35.0;    // minimum after dying of starvation
     bool decayOnlyWhenFocused = true;

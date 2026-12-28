@@ -122,7 +122,7 @@ gasta primero la de `[Meat1]`.
   botones a usar (`[Hud] ShowControls = true`). Se ocultan junto con el resto
   del HUD.
 - La duración del hambre se configura en segundos: `[Hunger] SecondsToEmpty`
-  (18000 = 5 horas).
+  (24000 = 6 h 40 min, un cuadradito cada 40 minutos).
 - La comida llena la barra **de a poco**, como la curación. La parte más clara
   de los bloques indica cuánto falta por llenarse.
 - Cocinar o craftear con carne dentro del propio juego también te alimenta.

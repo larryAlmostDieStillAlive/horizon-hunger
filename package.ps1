@@ -1,5 +1,5 @@
 # Builds, tests and packs the release zip into dist\.
-param([string]$Version = '1.4.1')
+param([string]$Version = '1.4.2')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
