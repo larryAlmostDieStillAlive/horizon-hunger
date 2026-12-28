@@ -53,6 +53,16 @@ bool LooksLikeSetHealth(const uint8_t* p) {  // value in xmm1; test rcx,rcx; mov
 bool LooksLikeGetLocalPlayer(const uint8_t* p) {  // movsxd rdi,ecx; mov rcx,[rip+players]
     return Contains(p, 16, "\x48\x63\xF9\x48\x8B\x0D", 6);
 }
+bool LooksLikeSubmitJob(const uint8_t* p) {  // mov rdi,rdx; mov r15,rcx; movzx edx,byte [rdx+3Ah]
+    return Contains(p, 32, "\x48\x8B\xFA\x4C\x8B\xF9\x0F\xB6\x52\x3A", 10);
+}
+bool LooksLikeKill(const uint8_t* p) {  // test rcx,rcx; je far; ... mov rax,[rcx+78h]
+    return std::memcmp(p, "\x48\x85\xC9\x0F\x84", 5) == 0 && Contains(p, 48, "\x48\x8B\x41\x78", 4);
+}
+bool LooksLikeIsDead(const uint8_t* p) {  // test rcx,rcx; je; mov eax,[rcx+X]; shr eax,N; and al,1; ret
+    return std::memcmp(p, "\x48\x85\xC9\x74", 4) == 0 && std::memcmp(p + 5, "\x8B\x81", 2) == 0 &&
+           Contains(p, 20, "\x24\x01\xC3", 3);
+}
 bool AnyShape(const uint8_t*) { return true; }
 
 struct TargetDef {
@@ -91,17 +101,29 @@ const std::vector<TargetDef>& Targets() {
            Pick::Unique, Start::AtHit}},
          {}},
         // Two identical copies of the submit function exist; either works.
-        {"JobHeaderCPU::SubmitJob", &AnyShape, nullptr,
+        {"JobHeaderCPU::SubmitJob", &LooksLikeSubmitJob, nullptr,
          {{"40 57 41 57 48 83 EC 28 48 8B FA 4C 8B F9 0F B6 52 3A", Pick::First, Start::AtHit}},
          {{"48 8B FA 4C 8B F9 0F B6 52 3A", Pick::First, Start::WalkBack}}},
         // Several call sites load the main job queue; they must all agree.
         {"MainJobQueue", &AnyShape, nullptr,
          {{"48 8D 0D ? ? ? ? C6 40 3B 02 48 8B 13 E8 ? ? ? ? 49 FF C6", Pick::AllSameRipTarget, Start::RipTarget}},
          {{"48 8D 0D ? ? ? ? C6 40 3B 02", Pick::AllSameRipTarget, Start::RipTarget}}},
+        // Entity::Kill(entity, instigator, damageInfo): the game's own death.
+        // SetHealth(0) stops at 1 HP, so starvation needs this to kill.
+        {"Entity::Kill", &LooksLikeKill, nullptr,
+         {{"48 85 C9 0F 84 ? ? ? ? 55 53 57 41 54 41 57 48 8D AC 24 70 FF FF FF 48 81 EC 90 01 00 00 48 8B 41 78",
+           Pick::Unique, Start::AtHit}},
+         {{"48 85 C9 0F 84 ? ? ? ? 55 53 57 41 54 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 41 78",
+           Pick::Unique, Start::AtHit}}},
+        {"Entity_ExportedIsDead", &LooksLikeIsDead, "Entity_ExportedIsDead",
+         {{"48 85 C9 74 0C 8B 81 ? ? ? ? C1 E8 08 24 01 C3 B0 01 C3", Pick::Unique, Start::AtHit}},
+         {}},
     };
     return targets;
 }
-enum TargetIndex { kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue };
+enum TargetIndex {
+    kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead
+};
 
 struct Image {
     const uint8_t* base = nullptr;
@@ -109,7 +131,7 @@ struct Image {
     size_t codeSize = 0;
     struct Data { const uint8_t* begin; size_t size; };
     std::vector<Data> data;  // initialised non-code sections (strings live here)
-    bool InCode(const uint8_t* p) const { return p >= code && p < code + codeSize; }
+    bool InCode(const uint8_t* p) const { return p >= code && p + 64 <= code + codeSize; }  // room for shape checks
 };
 
 bool MapImage(const uint8_t* base, Image* img) {
@@ -134,7 +156,7 @@ bool MapImage(const uint8_t* base, Image* img) {
 // Function entry containing `p`: MSVC pads functions with int3 to 16 bytes.
 const uint8_t* FunctionStart(const Image& img, const uint8_t* p) {
     for (const uint8_t* q = p; q > img.code && p - q <= 0x80; --q)
-        if (((q - img.base) & 15) == 0 && (q[-1] == 0xCC || q[-1] == 0xC3)) return q;
+        if (((q - img.base) & 15) == 0 && q[-1] == 0xCC) return q;
     return nullptr;
 }
 
@@ -154,7 +176,7 @@ std::vector<const uint8_t*> FromPattern(const Image& img, const TargetDef& t, co
         const uint8_t* p = img.code + h;
         if (def.start == Start::WalkBack) p = FunctionStart(img, p);
         else if (def.start == Start::RipTarget) p = RipTarget(p, 3, 7);
-        if (!p || (def.start != Start::RipTarget && !t.shape(p))) continue;
+        if (!p || (def.start != Start::RipTarget && (!img.InCode(p) || !t.shape(p)))) continue;
         if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
     }
     if (out.empty()) { *why = L"not found"; return {}; }
@@ -243,6 +265,8 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.getMaxHealth = reinterpret_cast<decltype(f.getMaxHealth)>(fn(kGetMaxHealth));
     f.setHealth = reinterpret_cast<decltype(f.setHealth)>(fn(kSetHealth));
     f.removeItem = reinterpret_cast<decltype(f.removeItem)>(fn(kRemoveItem));
+    f.kill = reinterpret_cast<decltype(f.kill)>(fn(kKill));
+    f.isDead = reinterpret_cast<decltype(f.isDead)>(fn(kIsDead));
     // The job system is used only as a whole.
     if (found[kCreateJob] && found[kSubmitJob] && found[kJobQueue]) {
         f.createJob = reinterpret_cast<decltype(f.createJob)>(fn(kCreateJob));
@@ -257,6 +281,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     }
     if (!f.createJob) note(L"native: game job system not found: running on the mod thread under the entity lock");
     if (!f.removeItem) note(L"native: RemoveItem not found: crafting lowers the item amount directly");
+    if (!f.kill) note(L"native: Entity::Kill not found: starvation can only lower health (the game may keep 1 HP)");
     return true;
 }
 
@@ -311,6 +336,14 @@ void ReadAndApply(const NativeFns& fns, void* entity, const JobRequest& req, Job
         fns.setHealth(entity, (float)target);
         hp = fns.getHealth(entity);
     }
+    bool dead = fns.isDead ? fns.isDead(entity) : hp <= 0.0f;
+    if (req.kill && fns.kill && !dead) {
+        fns.kill(entity, nullptr, nullptr);
+        res->killed = true;
+        hp = fns.getHealth(entity);
+        dead = fns.isDead ? fns.isDead(entity) : hp <= 0.0f;
+    }
+    res->dead = dead;
     res->health = hp;
 
     void* inventory = FindInventory(entity);
@@ -479,6 +512,7 @@ void NativeGame::Poll(double dt) {
     snapshotAge_ += dt;
     sinceSubmit_ += dt;
     submitBackoff_ = std::max(0.0, submitBackoff_ - dt);
+    killCooldown_ = std::max(0.0, killCooldown_ - dt);
     if (!channel_->fns.createJob && sinceSubmit_ >= 0.05) Submit();  // no job system: run now, read below
     bool waiting;
     {
@@ -539,6 +573,11 @@ void NativeGame::Submit() {
     JobRequest& req = ticket->request;
     req.seq = ++nextSeq_;
     req.lowerHealthTo = queuedLowerHealth_;
+    // Death by starvation: the game's Kill, at most once per 10 s (the mod keeps asking during the hold).
+    if (queuedLowerHealth_ == 0.0f && killCooldown_ <= 0) {
+        req.kill = true;
+        killCooldown_ = 10.0;
+    }
     req.debuffs = debuffs_;
     req.floorFraction = floor_;
     req.maxHealthHint = maxHint_;

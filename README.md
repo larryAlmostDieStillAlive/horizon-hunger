@@ -69,11 +69,24 @@ bytes when it starts:
   own `RemoveItem`, which also shows the usual "-3 Wild Meat" notice.
 - All of this runs as a game job under the game's own entity lock. A bad read
   is caught and logged instead of crashing.
-- Hunger pauses while no character is loaded (main menu, loading screens).
+- Hunger pauses while no character is loaded (main menu, loading screens), and
+  waits `[Hunger] StartDelaySeconds` (15 s) of play after a load before it drops.
 
-The byte patterns were verified on game version **1.0.37.0**. If a future update
-changes them, the log says which one is missing and the mod falls back to the
-pointer mode below. Hunger, HUD and saves keep working either way.
+The exact byte patterns were verified on game version **1.0.37.0**. For other
+versions each function has fallbacks, tried in order:
+
+1. the exact pattern of 1.0.37.0;
+2. the **script export name** the game registers next to the function
+   (`Entity_ExportedGetHealth`, ...): names survive recompiles;
+3. a **short pattern**, accepted only when the function's first bytes have the
+   expected shape.
+
+Only the player and health functions are required. If `RemoveItem` is missing,
+crafting lowers the meat stack directly; if the game's job system is missing,
+the work runs on the mod's thread under the entity lock. The log and the F9
+panel say which method found each function. Only if the player or health
+functions cannot be found at all does the mod fall back to pointer mode below.
+Hunger, HUD and saves keep working either way.
 
 ## Pointer mode (fallback only)
 

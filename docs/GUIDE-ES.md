@@ -12,9 +12,17 @@ falta Cheat Engine.
 3. En el juego, presiona **F9**: el panel muestra `Backend: native`, tu vida y
    la carne de cada tipo (Wild, Bird, Desert Reptile y Rich Meat).
 
-Si en cambio el log dice `this game version does not match`, tu versión del
-juego es distinta. En ese caso sigue el resto de esta guía para buscar las
-direcciones a mano con Cheat Engine (modo de respaldo).
+Si tu versión del juego es otra, el mod igual intenta encontrar las funciones:
+primero por los nombres con los que el juego las registra para sus scripts
+(`Entity_ExportedGetHealth`, etc.) y después por patrones cortos que verifican
+la forma de cada función. El log dice con qué método encontró cada una.
+
+Solo si el log dice `this game version does not match`, el mod no pudo
+encontrar ni la vida ni al jugador. En ese caso sigue el resto de esta guía
+para buscar las direcciones a mano con Cheat Engine (modo de respaldo).
+
+Al cargar una partida o volver de una pantalla de carga, el hambre espera
+`[Hunger] StartDelaySeconds` segundos (15 por defecto) antes de empezar a bajar.
 
 ## Modo de respaldo con Cheat Engine
 

@@ -31,6 +31,19 @@ TEST(config_seconds_to_empty_and_legacy_hours) {
     CHECK(w.size() == 1);
 }
 
+// In the last block the drain reaches 1 HP (floor 1/maxHp) but never 0.
+TEST(last_block_drains_health_to_one) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK_NEAR(LastBlockSize(c), 10.0, 1e-9);
+    DebuffState d = DebuffsFor(5.0, c);
+    double hp = 40.0;
+    for (int i = 0; i < 100000; ++i) {
+        HealthAdjustment a = ApplyDebuffs(hp, 800.0, d, 1.0, 1.0 / 800.0);
+        if (a.write) hp = a.health;
+    }
+    CHECK_NEAR(hp, 1.0, 1e-6);
+}
+
 TEST(decay_waits_for_start_delay_after_loading) {
     Config c = ParseConfig(L"", nullptr);
     CHECK_NEAR(c.startDelaySeconds, 15.0, 1e-9);

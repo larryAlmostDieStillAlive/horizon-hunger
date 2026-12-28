@@ -17,6 +17,8 @@ struct DebuffState {
 
 Tier TierFor(double hunger, const Config& config);
 DebuffState DebuffsFor(double hunger, const Config& config);
+// Hunger held by one HUD block (100 / blocks): below it only the last block is left.
+inline double LastBlockSize(const Config& c) { return 100.0 / (c.hud.blocks > 0 ? c.hud.blocks : 10); }
 
 // Hunger lost per second of active play (100 points over SecondsToEmpty).
 double DecayPerSecond(const Config& config);

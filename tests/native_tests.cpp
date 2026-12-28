@@ -487,6 +487,8 @@ TEST(signatures_resolve_on_the_real_game_exe) {
         CHECK(rva((void*)f.submitJob) == 0x218670);
         CHECK(rva((void*)f.removeItem) == 0x11FC620);
         CHECK(rva(f.jobQueue) == 0x26AE840);
+        CHECK(rva((void*)f.kill) == 0x94C0A0);    // jmp target of Entity_ExportedKill
+        CHECK(rva((void*)f.isDead) == 0x9598A0);
     }
     FreeLibrary(h);
 }
@@ -531,6 +533,57 @@ TEST(fallback_searches_find_the_same_functions_on_the_real_exe) {
     CHECK(ResolveNativeFns(base, &other, &log, {false, true, true}));
     CHECK(rva((void*)other.getLocalPlayer) == 0x90DB30 && rva((void*)other.setHealth) == 0x9590A0);
     FreeLibrary(h);
+}
+
+namespace {
+int g_kills = 0;
+bool g_dead = false;
+void FakeKill(void* entity, void* instigator, void* info) {
+    CHECK(entity == g_world->entity.b && instigator == nullptr && info == nullptr);
+    ++g_kills;
+    g_dead = true;
+    g_world->health = 0;
+}
+bool FakeIsDead(void*) { return g_dead; }
+float FakeGetHealthFloorOne(void*) { return std::max(1.0f, g_world->health); }  // like the game: SetHealth stops at 1
+}  // namespace
+
+// Regression (real game): SetHealth(0) leaves Aloy at 1 HP; starvation must use Kill.
+TEST(starvation_kills_with_the_games_kill_once) {
+    FakeWorld w;
+    g_world = &w;
+    g_kills = 0;
+    g_dead = false;
+    NativeFns fns = FakeFns();
+    fns.getHealth = &FakeGetHealthFloorOne;
+    fns.kill = &FakeKill;
+    fns.isDead = &FakeIsDead;
+    JobRequest req = MeatRequest();
+    req.lowerHealthTo = 0;
+    req.kill = true;
+    JobResult res;
+    RunGameJob(fns, req, &res);
+    CHECK(g_kills == 1 && res.killed && res.dead);
+    RunGameJob(fns, req, &res);  // already dead: no second Kill
+    CHECK(g_kills == 1 && !res.killed && res.dead);
+
+    // Through NativeGame: repeated death requests during the hold kill once per 10 s.
+    g_kills = 0;
+    g_dead = false;
+    w.health = 80;
+    Config cfg;
+    NativeGame game(fns, cfg);
+    game.Poll(0.1);
+    RunQueuedJobs();
+    for (int i = 0; i < 30; ++i) {  // 3 s of the mod asking for health 0
+        game.LowerHealthTo(0);
+        game.Poll(0.1);
+        RunQueuedJobs();
+        g_dead = false;  // even if the game says alive again (respawn), no rapid re-kill
+    }
+    CHECK(g_kills == 1);
+    for (FakeJob* j : g_jobs) delete j;
+    g_jobs.clear();
 }
 
 // Game builds without RemoveItem / the job system still work natively.

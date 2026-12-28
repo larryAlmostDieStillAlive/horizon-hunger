@@ -23,7 +23,7 @@
 namespace hunger {
 namespace {
 
-constexpr wchar_t kVersion[] = L"1.2.0";
+constexpr wchar_t kVersion[] = L"1.3.0";
 std::atomic<bool> g_stop{false};
 
 std::wstring ModuleDir(HMODULE self) {
@@ -221,7 +221,10 @@ private:
         DebuffState debuffs = DebuffsFor(model_.Value(), cfg_);
         // Applied by the backend against the live health and real elapsed time
         // (native mode applies them on the game thread, between our reads).
-        access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, cfg_.drainFloorFraction, maxHp);
+        // In the last HUD block the drain may take Aloy down to 1 HP; an empty bar kills.
+        double floor = cfg_.drainFloorFraction;
+        if (model_.Value() < LastBlockSize(cfg_) && maxHp > 0) floor = std::min(floor, 1.0 / maxHp);
+        access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, floor, maxHp);
         HandleDeath(hp, maxHp);
 
         // ---- timers ----

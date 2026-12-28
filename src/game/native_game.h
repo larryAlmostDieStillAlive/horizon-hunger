@@ -46,6 +46,9 @@ struct NativeFns {
     void** (*createJob)(void** out, void* a, void* b, void* userData, void (*callback)(void*)) = nullptr;
     void (*submitJob)(void* queue, void* job) = nullptr;
     void* jobQueue = nullptr;
+    // Entity::Kill(entity, instigator or nullptr, damage info or nullptr = the entity's default). Optional.
+    void (*kill)(void* entity, void* instigator, void* damageInfo) = nullptr;
+    bool (*isDead)(void* entity) = nullptr;  // optional
     double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
@@ -67,6 +70,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
 struct JobRequest {
     uint64_t seq = 0;
     float lowerHealthTo = -1.0f;  // < 0: leave health alone
+    bool kill = false;            // starvation: the game's own death (SetHealth stops at 1 HP)
     DebuffState debuffs;          // cap + drain against the live health (ApplyDebuffs)
     double floorFraction = 0.05;
     double maxHealthHint = 0;     // used when the game reports no max health
@@ -84,6 +88,8 @@ struct JobResult {
     DWORD faultCode = 0;
     bool playerPresent = false;
     bool inventoryFound = false;
+    bool dead = false;            // from the game's IsDead, when found
+    bool killed = false;          // Kill was called by this job
     float health = 0, maxHealth = 0;
     int counts[kMaxNativeMeats] = {};
     uint32_t removed[kMaxNativeMeats] = {};
@@ -135,6 +141,7 @@ private:
     double inFlightFor_ = 0;
     double submitBackoff_ = 0;     // after a failed submit
     double nextBackoff_ = 1.0;
+    double killCooldown_ = 0;      // after asking the game to kill the player
     uint64_t seenCount_ = 0;       // results received
     uint64_t nextSeq_ = 0;
     uint64_t inFlightSeq_ = 0;     // job whose removals are in inFlightRemove_
