@@ -34,6 +34,14 @@ std::mutex g_eventsMu;
 std::vector<SaveEvent> g_events;
 std::map<std::wstring, std::chrono::steady_clock::time_point> g_dirtyWrites;  // guarded by g_eventsMu
 
+// Bytes read from one save over several opens in a row (see UntrackOnClose).
+struct Pieces {
+    uint64_t requested = 0;
+    std::chrono::steady_clock::time_point last{};
+};
+constexpr auto kPieceGap = std::chrono::seconds(2);
+std::map<std::wstring, Pieces> g_pieces;  // guarded by g_eventsMu
+
 void PushEvent(SaveEvent ev) {
     std::lock_guard<std::mutex> lock(g_eventsMu);
     g_events.push_back(std::move(ev));
@@ -97,8 +105,27 @@ void UntrackOnClose(HANDLE h) {
     ReleaseSRWLockExclusive(&g_trackLock);
     if (!hit) return;
     bool fullRead = found.mapped || (found.size > 0 && found.requested * 2 >= found.size);
-    Log(L"Save read closed: %s (%llu of %llu bytes requested%s) -> %s", found.name, found.requested, found.size,
-        found.mapped ? L", mapped" : L"", fullRead ? L"LOAD" : L"ignored (partial read)");
+    // Game 1.5 loads a save in 256 KB pieces, one open each: add up the pieces
+    // of opens that follow each other. The save list reads ~96 KB per file.
+    uint64_t pieces = 0;
+    if (!fullRead && found.size > 0) {
+        auto now = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> lock(g_eventsMu);
+        Pieces& p = g_pieces[found.name];
+        if (now - p.last > kPieceGap) p.requested = 0;
+        p.requested += found.requested;
+        p.last = now;
+        pieces = p.requested;
+        if (pieces * 10 >= found.size * 9) {
+            fullRead = true;
+            g_pieces.erase(found.name);
+        }
+    } else if (fullRead) {
+        std::lock_guard<std::mutex> lock(g_eventsMu);
+        g_pieces.erase(found.name);
+    }
+    Log(L"Save read closed: %s (%llu of %llu bytes requested%s, %llu in pieces) -> %s", found.name, found.requested,
+        found.size, found.mapped ? L", mapped" : L"", pieces, fullRead ? L"LOAD" : L"ignored (partial read)");
     if (fullRead) {
         std::wstring path = g_saveDir + L"\\" + found.name;
         PushEvent({SaveEvent::Kind::Loaded, found.name, FileLastWriteTime(path)});
@@ -311,7 +338,7 @@ bool SaveMonitor::Start(const std::wstring& saveDir, bool installHooks, std::wst
                   HookApi(L"kernelbase.dll", "CreateFileMappingW", (void*)&Hook_CreateFileMappingW, &o_CreateFileMappingW) &&
                   HookApi(L"kernelbase.dll", "CloseHandle", (void*)&Hook_CloseHandle, &o_CloseHandle);
         if (!ok || MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
-            MH_RemoveHook(MH_ALL_HOOKS);
+            MH_Uninitialize();
             if (error) *error = L"could not hook file APIs (save loads will not be detected)";
             return false;
         }
@@ -323,7 +350,7 @@ bool SaveMonitor::Start(const std::wstring& saveDir, bool installHooks, std::wst
 void SaveMonitor::Stop() {
     if (g_hooksInstalled) {
         MH_DisableHook(MH_ALL_HOOKS);
-        MH_RemoveHook(MH_ALL_HOOKS);
+        MH_Uninitialize();  // removes every hook (MH_RemoveHook takes one target only)
         g_hooksInstalled = false;
     }
     if (g_stopEvent) SetEvent(g_stopEvent);
