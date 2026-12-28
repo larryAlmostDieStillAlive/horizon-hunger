@@ -200,6 +200,15 @@ private:
             Toast(L"HUNGER CONFIG RELOADED", false);
         }
         if (debugKey_.Pressed(cfg_.debugKey, focused)) debug_ = !debug_;
+        // Test only: play Aloy's pain flinch to see how each strength looks.
+        if (cfg_.flinchTestKey && flinchKey_.Pressed(cfg_.flinchTestKey, focused)) {
+            if (access_->FlinchSupported()) {
+                access_->RequestFlinch((float)cfg_.flinchTestStrength);
+                Log(L"Flinch test: strength %.2f", cfg_.flinchTestStrength);
+            } else {
+                Log(L"Flinch test: the flinch function was not found in this game build");
+            }
+        }
         if (toggleKey_.Pressed(cfg_.toggleHudKey, focused)) hudHidden_ = !hudHidden_;
 
         // ---- health ----
@@ -566,7 +575,7 @@ private:
     std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;
-    KeyEdge reloadKey_, debugKey_, toggleKey_;
+    KeyEdge reloadKey_, debugKey_, toggleKey_, flinchKey_;
 
     HWND game_ = nullptr;
     double windowSearch_ = 0;

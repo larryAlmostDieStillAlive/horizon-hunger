@@ -191,6 +191,8 @@ struct Config {
     int reloadKey = 0x77;           // F8
     int debugKey = 0x78;            // F9
     int toggleHudKey = 0;
+    int flinchTestKey = 0;          // test only: plays Aloy's pain flinch (0 = off)
+    double flinchTestStrength = 1.0;
 };
 
 // Parses ini text. Unknown keys and malformed values are reported in

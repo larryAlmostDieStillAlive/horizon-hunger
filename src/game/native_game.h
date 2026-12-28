@@ -56,6 +56,8 @@ struct NativeFns {
     bool (*isCrouching)(void* entity) = nullptr;
     void* (*findComponent)(void* container, const void* rtti) = nullptr;
     const void* humanoidRtti = nullptr;
+    // HitReactionComponent_sExportedFlinch(entity, float): Aloy's pain reaction (optional).
+    void (*flinch)(void* entity, float strength) = nullptr;
     double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
@@ -87,6 +89,7 @@ struct JobRequest {
     uint32_t remove[kMaxNativeMeats] = {};
     bool showMessage = true;
     int stance = -1;              // EStance to set (0 standing, 1 crouching), -1 = leave it
+    float flinch = -1.0f;         // pain flinch strength, < 0 = none
 };
 
 struct JobResult {
@@ -102,6 +105,7 @@ struct JobResult {
     bool stanceKnown = false;     // IsCrouching was read
     bool crouching = false;
     bool stanceSet = false;       // the requested stance was applied
+    bool flinched = false;
     int counts[kMaxNativeMeats] = {};
     uint32_t removed[kMaxNativeMeats] = {};
 };
@@ -137,6 +141,8 @@ public:
 
     std::optional<bool> Crouching() override;
     void RequestStance(int stance) override { queuedStance_ = stance; }
+    bool FlinchSupported() const override;
+    void RequestFlinch(float strength) override { queuedFlinch_ = strength; }
 
     int MeatTypes() const override { return (int)cfg_.meatItems.size(); }
     std::optional<int> Count(int index) override;
@@ -163,6 +169,7 @@ private:
     double floor_ = 0.05, maxHint_ = 0;
     float queuedLowerHealth_ = -1.0f;
     int queuedStance_ = -1;
+    float queuedFlinch_ = -1.0f;
     bool loggedStance_ = false;
     uint32_t queuedRemove_[kMaxNativeMeats] = {};
     uint32_t inFlightRemove_[kMaxNativeMeats] = {};

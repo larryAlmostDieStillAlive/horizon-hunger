@@ -365,6 +365,14 @@ TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
     CHECK(Hold(cr, inv, 5.0).result == CraftResult::None);
 }
 
+TEST(flinch_test_key_is_off_unless_set) {
+    Config d = ParseConfig(L"", nullptr);
+    CHECK(d.flinchTestKey == 0);
+    CHECK(d.flinchTestStrength == 1.0);
+    Config c = ParseConfig(L"[Keys]\nFlinchTest=F10\nFlinchTestStrength=0.25\n", nullptr);
+    CHECK(c.flinchTestKey == VK_F10 && c.flinchTestStrength == 0.25);
+}
+
 TEST(aloy_crouches_while_crafting_and_stands_up_after) {
     CHECK(ParseConfig(L"", nullptr).crouchWhileCrafting);
     CHECK(!ParseConfig(L"[Crafting]\nCrouchWhileCrafting=false\n", nullptr).crouchWhileCrafting);

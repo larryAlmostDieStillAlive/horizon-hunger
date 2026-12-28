@@ -223,18 +223,41 @@ bool FakeIsCrouching(void* entity) {
     CHECK(entity == g_world->entity.b);
     return g_crouching;
 }
+std::vector<std::pair<void*, float>> g_flinchCalls;
+void FakeFlinch(void* entity, float strength) {
+    CHECK(!EntityLockHeldHere());
+    g_flinchCalls.push_back({entity, strength});
+}
 NativeFns StanceFns() {
     NativeFns f = FakeFns();
     f.findComponent = &FakeFindComponent;
     f.humanoidRtti = g_humanoidRtti.b;
     f.setStance = &FakeSetStance;
     f.isCrouching = &FakeIsCrouching;
+    f.flinch = &FakeFlinch;
     return f;
 }
 
 }  // namespace
 
 // ---------- 1. job body ----------
+
+// HitReactionComponent_sExportedFlinch(entity, float): the pain reaction, posted like SetStance.
+TEST(job_plays_the_pain_flinch_on_the_player_entity_outside_the_lock) {
+    FakeWorld w;
+    g_world = &w;
+    g_flinchCalls.clear();
+    JobResult res;
+    JobRequest req = MeatRequest();
+    RunGameJob(StanceFns(), req, &res);  // nothing asked
+    CHECK(g_flinchCalls.empty() && !res.flinched);
+    req.flinch = 0.5f;
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(!res.faulted && res.flinched && g_flinchCalls.size() == 1);
+    CHECK(g_flinchCalls[0].first == w.entity.b && g_flinchCalls[0].second == 0.5f);
+    RunGameJob(FakeFns(), req, &res);  // not found in this build
+    CHECK(!res.faulted && !res.flinched && g_flinchCalls.size() == 1);
+}
 
 TEST(job_sets_the_stance_on_the_player_entity) {
     FakeWorld w;
@@ -540,13 +563,13 @@ struct KnownRvas {
     const wchar_t* version;
     uintptr_t player, maxHealth, health, setHealth, createJob, submitJob, removeItem, queue, kill, isDead;
     // Crafting stance (0 = not checked for this version).
-    uintptr_t setStance, isCrouching, findComponent, humanoidRtti;
+    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch;
 };
 const KnownRvas kKnown[] = {
     {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0,
-     0, 0, 0, 0},
+     0, 0, 0, 0, 0},
     {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220,
-     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440},
+     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0},
 };
 
 std::wstring ExeVersion(const wchar_t* path) {
@@ -604,6 +627,7 @@ TEST(signatures_resolve_on_the_real_game_exe) {
             CHECK(rva((void*)f.isCrouching) == k->isCrouching);
             CHECK(rva((void*)f.findComponent) == k->findComponent);
             CHECK(rva(f.humanoidRtti) == k->humanoidRtti);
+            CHECK(rva((void*)f.flinch) == k->flinch);  // jmp target of HitReactionComponent_sExportedFlinch
         }
     }
     FreeLibrary(h);

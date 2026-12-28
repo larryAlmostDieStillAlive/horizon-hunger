@@ -130,12 +130,18 @@ const std::vector<TargetDef>& Targets() {
            "48 8B 88 A8 01 00 00 48 85 C9 74 ? 48 8B 01 FF 90 C8 01 00 00",
            Pick::Unique, Start::AtHit}},
          {}},
+        // Pain flinch (verified on 1.5.80.0): Flinch(entity, float), posted like SetStance.
+        {"HitReactionComponent_sExportedFlinch", &AnyShape, nullptr,
+         {{"48 85 C9 0F 84 ? ? ? ? 53 48 83 EC 60 C5 F8 29 74 24 50 48 8D 15 ? ? ? ? 48 8B D9 "
+           "48 89 BC 24 80 00 00 00 48 81 C1 A0 00 00 00 C5 F8 28",
+           Pick::Unique, Start::AtHit}},
+         {}},
     };
     return targets;
 }
 enum TargetIndex {
     kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead,
-    kSetStance, kIsCrouching
+    kSetStance, kIsCrouching, kFlinch
 };
 
 struct Image {
@@ -280,6 +286,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.removeItem = reinterpret_cast<decltype(f.removeItem)>(fn(kRemoveItem));
     f.kill = reinterpret_cast<decltype(f.kill)>(fn(kKill));
     f.isDead = reinterpret_cast<decltype(f.isDead)>(fn(kIsDead));
+    f.flinch = reinterpret_cast<decltype(f.flinch)>(fn(kFlinch));
     // IsCrouching: "add rcx,0A0h; lea rdx,[rip+HumanoidComponent RTTI]; call FindComponent" at +9.
     if (const uint8_t* ic = found[kIsCrouching]; ic && found[kSetStance] &&
         std::memcmp(ic + 0x10, "\x48\x8D\x15", 3) == 0 && ic[0x17] == 0xE8) {
@@ -433,6 +440,13 @@ void ApplyStance(const NativeFns& fns, void* entity, const JobRequest& req, JobR
     res->stanceKnown = true;
 }
 
+// Pain flinch: same message path as SetStance, so also outside the entity lock.
+void ApplyFlinch(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
+    if (!fns.flinch || req.flinch < 0.0f) return;
+    fns.flinch(entity, req.flinch);
+    res->flinched = true;
+}
+
 }  // namespace
 
 void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
@@ -447,6 +461,7 @@ void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
         res->playerPresent = true;
         RunLocked(fns, entity, req, res);
         ApplyStance(fns, entity, req, res);
+        ApplyFlinch(fns, entity, req, res);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         res->faulted = true;
         res->faultCode = GetExceptionCode();
@@ -573,6 +588,7 @@ void NativeGame::Poll(double dt) {
                 Log(L"Native: player found but no Inventory component; meat unavailable");
                 warnedNoInventory_ = true;
             }
+            if (r.flinched) Log(L"Native: pain flinch played");
             if (r.stanceSet && !loggedStance_) {
                 Log(L"Native: crafting stance applied (Aloy is %s)", r.crouching ? L"crouching" : L"standing");
                 loggedStance_ = true;
@@ -614,6 +630,7 @@ void NativeGame::Submit() {
     req.seq = ++nextSeq_;
     req.lowerHealthTo = queuedLowerHealth_;
     req.stance = queuedStance_;
+    req.flinch = queuedFlinch_;
     // Death by starvation: the game's Kill, at most once per 10 s (the mod keeps asking during the hold).
     if (queuedLowerHealth_ == 0.0f && killCooldown_ <= 0) {
         req.kill = true;
@@ -645,6 +662,7 @@ void NativeGame::Submit() {
         inFlightSeq_ = seq;
         queuedLowerHealth_ = -1.0f;
         queuedStance_ = -1;
+        queuedFlinch_ = -1.0f;
         sinceSubmit_ = 0;
         inFlightFor_ = 0;
         return;
@@ -665,6 +683,7 @@ void NativeGame::Submit() {
             std::fill(std::begin(queuedRemove_), std::end(queuedRemove_), 0u);
             queuedLowerHealth_ = -1.0f;
             queuedStance_ = -1;
+        queuedFlinch_ = -1.0f;
         }
         return;
     }
@@ -674,9 +693,12 @@ void NativeGame::Submit() {
     inFlightSeq_ = seq;
     queuedLowerHealth_ = -1.0f;
     queuedStance_ = -1;
+        queuedFlinch_ = -1.0f;
     sinceSubmit_ = 0;
     inFlightFor_ = 0;
 }
+
+bool NativeGame::FlinchSupported() const { return channel_->fns.flinch != nullptr; }
 
 bool NativeGame::InGame() const { return Fresh() && snapshot_.playerPresent; }
 

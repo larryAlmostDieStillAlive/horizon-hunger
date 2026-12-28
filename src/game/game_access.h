@@ -35,6 +35,8 @@ public:
     // Crafting animation. nullopt: the stance cannot be read in this backend or build.
     virtual std::optional<bool> Crouching() { return std::nullopt; }
     virtual void RequestStance(int /*stance: 0 standing, 1 crouching*/) {}
+    virtual bool FlinchSupported() const { return false; }
+    virtual void RequestFlinch(float /*strength*/) {}
 };
 
 }  // namespace hunger
