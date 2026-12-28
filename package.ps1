@@ -1,7 +1,7 @@
 # Builds, tests and packs the release zip into dist\.
 # The zip holds only what players need: no source paths, build steps or
 # development notes (checked below; packing fails if any slips in).
-param([string]$Version = '2.0.1')
+param([string]$Version = '2.0.2', [string]$LoaderRepo = '..\LarrysModLoader')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -14,6 +14,17 @@ try {
     Copy-Item LICENSE (Join-Path $stage 'LICENSE.txt')
     [IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) 'NOTICE.txt'), ([IO.File]::ReadAllText((Resolve-Path NOTICE))).Replace('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.txt'))
     Copy-Item install\install.ps1, install\install.bat, install\uninstall.ps1, install\uninstall.bat $stage
+
+    # LarrysModLoader rides along, so this zip works on its own (install.ps1 installs it
+    # when the game does not have it). Built from its own repository next to this one.
+    $loaderRepo = Join-Path $PSScriptRoot $LoaderRepo
+    $loaderDll = Join-Path $loaderRepo 'build\Release\winmm.dll'
+    if (-not (Test-Path $loaderDll)) { & (Join-Path $loaderRepo 'build.ps1') }
+    if (-not (Test-Path $loaderDll)) { throw "LarrysModLoader build not found: $loaderDll" }
+    $loaderStage = New-Item -ItemType Directory -Force (Join-Path $stage 'LarrysModLoader')
+    Copy-Item $loaderDll, (Join-Path $loaderRepo 'install\install.ps1') $loaderStage
+    Copy-Item (Join-Path $loaderRepo 'LICENSE') (Join-Path $loaderStage 'LICENSE.txt')
+    Copy-Item (Join-Path $loaderRepo 'NOTICE') (Join-Path $loaderStage 'NOTICE.txt')
 
     # Documents ship as plain .txt. The README loses its development section,
     # and links point to the files that sit next to it in the zip.

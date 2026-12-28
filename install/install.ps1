@@ -1,5 +1,6 @@
 # Installs Horizon Hunger into mods\HungerMod\ of the Horizon Forbidden West folder.
-# Needs LarrysModLoader (the game's winmm.dll), which loads it.
+# Needs LarrysModLoader (the game's winmm.dll), which loads it: installed from the
+# LarrysModLoader folder of this zip when the game does not have it yet.
 #   - copies HungerMod.dll and the documents into mods\HungerMod\
 #   - copies HungerMod.ini only if you do not have one yet (your settings are kept)
 #   - moves the ini and the saved hunger of Horizon Hunger 1.x from the game folder
@@ -14,10 +15,19 @@ if (-not $GameDir) {
 }
 if (-not (Test-Path (Join-Path $GameDir 'HorizonForbiddenWest.exe'))) { throw "HorizonForbiddenWest.exe not found in $GameDir" }
 
-$loader = Join-Path $GameDir 'winmm.dll'
-$isLoader = (Test-Path $loader) -and [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($loader)).Contains('LarrysModLoaderVersion')
-if (-not $isLoader) {
-    throw "LarrysModLoader is not installed in $GameDir. Install it first (https://github.com/larryAlmostDieStillAlive/LarrysModLoader/releases), then run this again."
+function Test-Loader([string]$dir) {
+    $dll = Join-Path $dir 'winmm.dll'
+    return (Test-Path $dll) -and [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($dll)).Contains('LarrysModLoaderVersion')
+}
+# LarrysModLoader ships inside this zip: install it when the game does not have it yet
+# (an installed one is kept as it is).
+if (-not (Test-Loader $GameDir)) {
+    $bundled = Join-Path $here 'LarrysModLoader\install.ps1'
+    if (-not (Test-Path $bundled)) {
+        throw "LarrysModLoader is not installed in $GameDir and is missing from this folder. Download it from https://github.com/larryAlmostDieStillAlive/LarrysModLoader/releases"
+    }
+    & $bundled -GameDir $GameDir
+    if (-not (Test-Loader $GameDir)) { throw "Installing LarrysModLoader failed; Horizon Hunger was not installed." }
 }
 
 $modDir = Join-Path $GameDir 'mods\HungerMod'

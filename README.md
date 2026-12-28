@@ -100,21 +100,23 @@ so it works alongside other mods. Its files live in `mods\HungerMod\`.
 
 ## Install
 
-1. Install [LarrysModLoader](https://github.com/larryAlmostDieStillAlive/LarrysModLoader/releases)
-   first (once, it is shared by every mod that uses it).
-2. Extract the Horizon Hunger zip **into the game folder** (next to
+1. Extract the Horizon Hunger zip **into the game folder** (next to
    `HorizonForbiddenWest.exe`). It makes a `HorizonHunger-v<version>` folder;
    run `install.bat` inside it. The mod goes into `mods\HungerMod\`. You can
    delete the extracted folder afterwards.
+2. That is all you need: the zip carries
+   [LarrysModLoader](https://github.com/larryAlmostDieStillAlive/LarrysModLoader)
+   too, and the installer sets it up when the game does not have it yet. If it
+   is already installed (another mod brought it), it is kept as it is.
 3. Set the game to **Borderless** or **Windowed** display mode. The HUD is an
    overlay window and cannot appear over exclusive fullscreen.
 4. Play. There is nothing to set up: the mod finds Aloy's health and your meat
    by itself. Check `mods\HungerMod\HungerMod.log` for the line
    `Game access: native (...)` to confirm.
 
-**Updating from 1.x:** install LarrysModLoader (it replaces the old
-`winmm.dll`), then this version. The installer moves your `HungerMod.ini` and
-saved hunger into `mods\HungerMod\`, so nothing is lost.
+**Updating from 1.x:** run this version's `install.bat`. It replaces the old
+`winmm.dll` with LarrysModLoader and moves your `HungerMod.ini` and saved
+hunger into `mods\HungerMod\`, so nothing is lost.
 
 To uninstall, run `uninstall.bat`. Your ini and hunger state are kept unless you
 run `uninstall.ps1 -All`. LarrysModLoader and other mods are not touched.
