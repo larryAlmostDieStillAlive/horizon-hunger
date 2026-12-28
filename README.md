@@ -269,3 +269,10 @@ by Nukem (only the facts: offsets and item name → ID pairs; no code reused).
 Item names and sources were checked against the
 [Game8 wiki](https://game8.co/games/Horizon-Forbidden-West/archives/368714). Not affiliated with Guerrilla Games or Sony
 Interactive Entertainment.
+
+## License
+
+Copyright 2026 larryAlmostDieStillAlive. Licensed under the
+[Apache License, Version 2.0](LICENSE): you may use, change and share this code,
+keeping the copyright and license notices (see `NOTICE`). Contributions are
+accepted under the same license.
