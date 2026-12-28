@@ -631,6 +631,7 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Key(L"keys", L"debug", &c.debugKey);
     r.Key(L"keys", L"togglehud", &c.toggleHudKey);
     r.Key(L"keys", L"flinchtest", &c.flinchTestKey);
+    r.Boolean(L"debug", L"spyreactions", &c.spyReactions);
     r.Number(L"keys", L"flinchteststrength", &c.flinchTestStrength);
     return c;
 }

@@ -13,6 +13,7 @@
 #include "core/save_registry.h"
 #include "core/craft_pose.h"
 #include "core/cramps.h"
+#include "game/reaction_spy.h"
 #include "core/load_gate.h"
 #include "core/sickness.h"
 #include <memory>
@@ -68,6 +69,8 @@ HWND FindGameWindow() {
 
 // Native access when this game build matches the known signatures, otherwise
 // the Cheat Engine pointer paths of the ini.
+bool g_spy = false;  // [Debug] SpyReactions installed
+
 std::unique_ptr<GameAccess> CreateGameAccess(const Config& cfg) {
     if (cfg.gameMode == GameMode::Auto) {
         std::vector<std::wstring> lines;
@@ -76,6 +79,12 @@ std::unique_ptr<GameAccess> CreateGameAccess(const Config& cfg) {
         for (const auto& l : lines) Log(L"%s", l.c_str());
         if (ok) {
             Log(L"Game access: native (health and meat found automatically, no Cheat Engine needed)");
+            if (cfg.spyReactions) {
+                std::wstring report;
+                g_spy = InstallReactionSpy(reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr)),
+                                           fns.getLocalPlayer, &report);
+                Log(L"%s", report.c_str());
+            }
             return std::make_unique<NativeGame>(fns, cfg);
         }
         Log(L"Game access: this game version does not match; falling back to the ini pointer paths");
@@ -211,6 +220,9 @@ private:
             }
         }
         if (toggleKey_.Pressed(cfg_.toggleHudKey, focused)) hudHidden_ = !hudHidden_;
+
+        if (g_spy)
+            for (const std::wstring& line : DrainReactionSpy()) Log(L"%s", line.c_str());
 
         // ---- health ----
         access_->Poll(dt);

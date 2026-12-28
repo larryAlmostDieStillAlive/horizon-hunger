@@ -215,6 +215,7 @@ struct Config {
     int reloadKey = 0x77;           // F8
     int debugKey = 0x78;            // F9
     int toggleHudKey = 0;
+    bool spyReactions = false;      // diagnostic: log the game's hit reaction / speech calls
     int flinchTestKey = 0;          // test only: plays Aloy's pain flinch (0 = off)
     double flinchTestStrength = 1.0;
 };

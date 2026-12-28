@@ -41,6 +41,7 @@ add_library(hunger_game STATIC
     src/game/memory.cpp
     src/game/native_game.cpp
     src/game/pointer_game.cpp
+    src/game/reaction_spy.cpp
     src/game/save_monitor.cpp)
 target_link_libraries(hunger_game PUBLIC hunger_core minhook_static shell32 ole32)
 

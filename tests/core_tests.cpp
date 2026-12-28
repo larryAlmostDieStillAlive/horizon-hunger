@@ -426,7 +426,8 @@ TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
 
 TEST(flinch_test_key_is_off_unless_set) {
     Config d = ParseConfig(L"", nullptr);
-    CHECK(d.flinchTestKey == 0);
+    CHECK(d.flinchTestKey == 0 && !d.spyReactions);
+    CHECK(ParseConfig(L"[Debug]\nSpyReactions=true\n", nullptr).spyReactions);
     CHECK(d.flinchTestStrength == 1.0);
     Config c = ParseConfig(L"[Keys]\nFlinchTest=F10\nFlinchTestStrength=0.25\n", nullptr);
     CHECK(c.flinchTestKey == VK_F10 && c.flinchTestStrength == 0.25);
