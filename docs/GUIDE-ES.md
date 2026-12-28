@@ -1,9 +1,25 @@
 # Guía de configuración (español)
 
-El mod funciona apenas lo instalas: la barra aparece y se vacía con el tiempo.
-Para que el hambre **mate**, aplique **debuffs** y el crafteo **gaste carne**,
-el mod necesita saber dónde guarda el juego la vida de Aloy y la cantidad de
-carne. Esas direcciones se buscan una sola vez con Cheat Engine.
+## No hace falta configurar nada
+
+Desde la versión 1.1 el mod encuentra solo la vida de Aloy y la carne del
+inventario (modo `auto`, verificado con la versión 1.0.37.0 del juego). No hace
+falta Cheat Engine.
+
+1. Instala el mod y pon el juego en modo **Sin bordes** (Borderless).
+2. Abre `HungerMod.log`, junto al juego, y busca la línea
+   `Game access: native (...)`. Si aparece, todo está listo.
+3. En el juego, presiona **F9**: el panel muestra `Backend: native`, tu vida y
+   la carne de cada tipo (Wild, Bird, Desert Reptile y Rich Meat).
+
+Si en cambio el log dice `this game version does not match`, tu versión del
+juego es distinta. En ese caso sigue el resto de esta guía para buscar las
+direcciones a mano con Cheat Engine (modo de respaldo).
+
+## Modo de respaldo con Cheat Engine
+
+Sin estas direcciones la barra funciona igual, pero el hambre no **mata**, no
+aplica **debuffs** y el crafteo no **gasta carne**.
 
 ## 1. Preparación
 
@@ -95,7 +111,9 @@ gasta primero la de `[Meat1]`.
 | Problema | Solución |
 |---|---|
 | No veo la barra | Usa el modo Sin bordes o Ventana. Revisa que exista `HungerMod.log` junto al juego. |
-| `Health: (unreadable)` | El puntero no sirve en esta sesión: haz el pointer scan otra vez y elige otro resultado. |
-| "MEAT NOT CONFIGURED" | Falta `[Meat1] Count` en el ini. |
+| `Backend: native (no player loaded)` | Es normal en el menú principal y en las pantallas de carga; el hambre está en pausa. |
+| `Health: (unreadable)` | Modo de respaldo: el puntero no sirve en esta sesión; haz el pointer scan otra vez y elige otro resultado. |
+| "MEAT NOT CONFIGURED" | Modo de respaldo: falta `[Meat1] Count` en el ini. |
+| "NOT ENOUGH MEAT" | No tienes suficiente carne de los tipos de `[Game] MeatItems`. |
 | El hambre no se restaura al cargar | Revisa el log: deben aparecer líneas `Game loaded ...` y `Game saved ...`. Envía ese log si no aparecen. |
 | El juego no abre después de instalar | Ejecuta `uninstall.bat` y comprueba que `winmm_orig.dll` sea de 64 bits (el instalador lo verifica). |

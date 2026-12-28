@@ -50,18 +50,37 @@ stored per save, so loading a save brings back the hunger you had.
    `winmm_orig.dll` and puts the mod's `winmm.dll` next to the game.
 3. Set the game to **Borderless** or **Windowed** display mode. The HUD is an
    overlay window and cannot appear over exclusive fullscreen.
-4. Set up the pointers below.
+4. Play. There is nothing to set up: the mod finds Aloy's health and your meat
+   by itself. Check `HungerMod.log` for the line
+   `Game access: native (...)` to confirm.
 
 To uninstall, run `uninstall.bat`. Your ini and hunger state are kept unless you
 run `uninstall.ps1 -All`.
 
-## Setting up the pointers (required for death, debuffs and crafting)
+## Automatic game access (default)
 
-The game has no modding API, so the mod reads Aloy's health and your meat counts
-directly from memory. You find their addresses once with
-[Cheat Engine](https://www.cheatengine.org/) and write them in `HungerMod.ini`.
-Without them the bar still works, but nothing can kill you, weaken you or spend
-meat.
+With `[Game] Mode = auto` the mod finds the game's own functions by their code
+bytes when it starts:
+
+- **Health** is read and lowered through the game's own `GetHealth`,
+  `GetMaxHealth` and `SetHealth` functions, so death works the normal way.
+- **Meat** (Wild, Bird, Desert Reptile and Rich Meat by default, see
+  `[Game] MeatItems`) is read from Aloy's inventory and removed with the game's
+  own `RemoveItem`, which also shows the usual "-3 Wild Meat" notice.
+- All of this runs as a game job under the game's own entity lock. A bad read
+  is caught and logged instead of crashing.
+- Hunger pauses while no character is loaded (main menu, loading screens).
+
+The byte patterns were verified on game version **1.0.37.0**. If a future update
+changes them, the log says which one is missing and the mod falls back to the
+pointer mode below. Hunger, HUD and saves keep working either way.
+
+## Pointer mode (fallback only)
+
+Only needed if the log says `this game version does not match`. You find the
+addresses once with [Cheat Engine](https://www.cheatengine.org/) and write them
+in `HungerMod.ini`. Without them the bar still works, but nothing can kill you,
+weaken you or spend meat.
 
 1. **Health.** Attach Cheat Engine to `HorizonForbiddenWest.exe`. Search
    *Unknown initial value* as *Float*, take damage, search *Decreased value*,
@@ -93,7 +112,7 @@ A step-by-step guide in Spanish is in [docs/GUIDE-ES.md](docs/GUIDE-ES.md).
 | `F7` tap | Select the next ration recipe |
 | `F7` hold | Craft the selected recipe |
 | `F8` | Reload `HungerMod.ini` |
-| `F9` | Debug panel (pointer values, save events) |
+| `F9` | Debug panel (game access, health, meat, save events) |
 
 ## Files in the game folder
 
@@ -101,7 +120,7 @@ A step-by-step guide in Spanish is in [docs/GUIDE-ES.md](docs/GUIDE-ES.md).
 |---|---|
 | `winmm.dll` | The mod (a proxy that forwards everything to `winmm_orig.dll`) |
 | `winmm_orig.dll` | Copy of Windows' `winmm.dll` |
-| `HungerMod.ini` | Settings and pointers |
+| `HungerMod.ini` | Settings |
 | `HungerMod_state.ini` | Hunger per save file (delete it to reset) |
 | `HungerMod.log` | Log of the last session. Read it first when something does not work |
 
@@ -122,8 +141,10 @@ A step-by-step guide in Spanish is in [docs/GUIDE-ES.md](docs/GUIDE-ES.md).
 ### Known limitations
 
 - Needs Borderless or Windowed mode.
-- Pointer paths can break after a game update. Find them again with Cheat Engine.
-- Hunger keeps draining in the pause menu (only alt-tab pauses it).
+- A game update may change the code patterns; the mod then falls back to
+  pointer mode until it is updated.
+- Hunger keeps draining in the pause menu (alt-tab, the main menu and loading
+  screens pause it).
 - Selling or dropping meat counts as "meat used by the game" and feeds you a
   little. Set `FeedOnGameMeatUse = false` if you mind.
 - There is no eating animation. The engine offers no way to trigger one from a mod.
@@ -143,6 +164,9 @@ Tests:
 - `hunger_tests`: config parsing, hunger model, recipes, crafting and the save
   registry.
 - `save_monitor_tests`: real file APIs through the hooks.
+- `native_tests`: the game-job logic against fake engine structures with the
+  real layout, and the signatures against the real `HorizonForbiddenWest.exe`
+  when it sits next to the repo (otherwise that case is skipped).
 - `e2e_fake_game`: a fake `HorizonForbiddenWest.exe` loads the real proxy and
   checks the health cap, death, meat detection and save recording.
 
@@ -151,5 +175,7 @@ Tests:
 ## Credits
 
 [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (see
-`THIRD_PARTY_NOTICES.md`). Not affiliated with Guerrilla Games or Sony
+`THIRD_PARTY_NOTICES.md`). Engine structure offsets and item IDs come from the
+public research in [hfw-gameplay-tweaks](https://github.com/nukem9/hfw-gameplay-tweaks)
+by Nukem (no code reused). Not affiliated with Guerrilla Games or Sony
 Interactive Entertainment.
