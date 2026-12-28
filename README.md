@@ -47,6 +47,10 @@ right machine part, or it kills her. Both bars are stored per save.
   1 Fiberzest, if the portion doesn't already have it (`AlwaysAsk` in each
   `[Recipe*]`). The Small Ration only follows the bar.
 
+  Medicine works the same way: the Strong Dose also asks for 1 blue part (any
+  tier 3 cure) and the Full Cure for 1 purple part (any tier 4 cure)
+  (`[Medicine] MidAsksBlue / HighAsksPurple`).
+
   The HUD shows the exact cost and how many rations you can afford.
   `[Crafting] CostCoefficient` multiplies what every ration and medicine dose
   asks for (rounded to whole items, never below 1).

@@ -1,4 +1,5 @@
 #include "core/crafting.h"
+#include "core/sickness.h"
 
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,21 @@ std::vector<CraftOption> MedicineOptions(const Config& c, int tier, int cure, co
         g.count = ScaledCount(dose.count, c.costCoefficient);
         g.label = cureName;
         o.parts.push_back(g);
+        // Bigger doses also ask for one better part (any cure of that tier you have).
+        int rank = d == 1 ? 3 : d == 2 ? 4 : 0;
+        int extra = d == 1 ? c.sickness.extras.midBlue : d == 2 ? c.sickness.extras.highPurple : 0;
+        if (rank && extra > 0 && tier < rank) {
+            Ingredient better;
+            for (const Disease& dz : Diseases()) {
+                int i = IndexOfItem(c.meatItems, dz.cure.guid);
+                if (dz.tier == rank && i >= 0 && i != cure &&
+                    std::find(better.anyOf.begin(), better.anyOf.end(), i) == better.anyOf.end())
+                    better.anyOf.push_back(i);
+            }
+            better.count = ScaledCount(extra, c.costCoefficient);
+            better.label = rank == 3 ? L"blue part" : L"purple part";
+            if (!better.anyOf.empty()) o.parts.push_back(better);
+        }
         out.push_back(o);
     }
     return out;

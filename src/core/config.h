@@ -78,6 +78,13 @@ FoodConfig DefaultFood();
 std::vector<ItemId> WatchedItems(const FoodConfig& food);
 
 // One medicine dose: `count` cure items lower sickness by `cure` points.
+// Extra better part each bigger dose always asks for (0 = off): Strong Dose a blue
+// part (a tier 3 cure), Full Cure a purple one (a tier 4 cure).
+struct DoseExtras {
+    int midBlue = 1;
+    int highPurple = 1;
+};
+
 struct DoseConfig {
     int count = 1;
     double cure = 20.0;
@@ -98,6 +105,7 @@ struct SicknessConfig {
     TierConfig severe{60.0, 0.65, 0.0, false};
     TierConfig critical{90.0, 0.40, 2.0, true};
     std::wstring doseNames[3] = {L"Light Dose", L"Strong Dose", L"Full Cure"};
+    DoseExtras extras;
     DoseConfig doses[4][3] = {
         {{50, 20.0}, {100, 45.0}, {200, 100.0}},  // tier 1: Metal Shards
         {{1, 20.0}, {2, 45.0}, {4, 100.0}},

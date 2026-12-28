@@ -836,6 +836,29 @@ TEST(sickness_debuffs_and_worst_of_both_bars) {
     CHECK_NEAR(w.maxHealthFraction, 0.40, 1e-9);
 }
 
+// Strong Dose always asks for a blue part (a tier 3 cure), Full Cure for a purple one
+// (a tier 4 cure), unless the disease's own cure already is that good.
+TEST(bigger_doses_always_ask_for_better_parts) {
+    Config c = ParseConfig(L"", nullptr);
+    auto tierOf = [&](int idx) {
+        for (const Disease& d : Diseases())
+            if (IndexOfItem(c.meatItems, d.cure.guid) == idx) return d.tier;
+        return 0;
+    };
+    auto t1 = MedicineOptions(c, 1, 7, L"Metal Shards");
+    CHECK(t1[0].parts.size() == 1);                                   // Light: cure only
+    CHECK(t1[1].parts.size() == 2 && t1[1].parts[1].count == 1 && t1[1].parts[1].label == L"blue part");
+    CHECK(!t1[1].parts[1].anyOf.empty() && tierOf(t1[1].parts[1].anyOf[0]) == 3);
+    CHECK(t1[2].parts.size() == 2 && t1[2].parts[1].label == L"purple part" && tierOf(t1[2].parts[1].anyOf[0]) == 4);
+    auto t3 = MedicineOptions(c, 3, 7, L"X");
+    CHECK(t3[1].parts.size() == 1 && t3[2].parts.size() == 2);       // blue cure already
+    auto t4 = MedicineOptions(c, 4, 7, L"X");
+    CHECK(t4[1].parts.size() == 1 && t4[2].parts.size() == 1);       // purple cure already
+    Config off = ParseConfig(L"[Medicine]\nMidAsksBlue=0\nHighAsksPurple=2\n", nullptr);
+    auto o = MedicineOptions(off, 1, 7, L"X");
+    CHECK(o[1].parts.size() == 1 && o[2].parts[1].count == 2);
+}
+
 TEST(medicine_doses_use_the_cure_and_get_better_when_bigger) {
     Config c = ParseConfig(L"", nullptr);
     auto shards = MedicineOptions(c, 1, 7, L"Metal Shards");
@@ -844,7 +867,7 @@ TEST(medicine_doses_use_the_cure_and_get_better_when_bigger) {
         auto o = MedicineOptions(c, t, 3, L"X");
         CHECK(o[0].parts[0].anyOf[0] == 3);
         for (int d = 1; d < 3; ++d)
-            CHECK(o[d].amount / o[d].parts[0].count >= o[d - 1].amount / o[d - 1].parts[0].count);
+            CHECK(o[d].amount / o[d].parts[0].count >= o[d - 1].amount / o[d - 1].parts[0].count);  // per cure item
     }
     CHECK(MedicineOptions(c, 2, -1, L"X").empty());  // cure not readable: no medicine
 }

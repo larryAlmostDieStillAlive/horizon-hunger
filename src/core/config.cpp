@@ -537,6 +537,10 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Text(L"medicine", L"lowname", &sk.doseNames[0]);
     r.Text(L"medicine", L"midname", &sk.doseNames[1]);
     r.Text(L"medicine", L"highname", &sk.doseNames[2]);
+    r.Integer(L"medicine", L"midasksblue", &sk.extras.midBlue);
+    r.Integer(L"medicine", L"highaskspurple", &sk.extras.highPurple);
+    sk.extras.midBlue = std::clamp(sk.extras.midBlue, 0, 99);
+    sk.extras.highPurple = std::clamp(sk.extras.highPurple, 0, 99);
     sk.rollEveryMinutes = std::clamp(sk.rollEveryMinutes, 0.1, 1440.0);
     sk.hungerCoefficient = std::clamp(sk.hungerCoefficient, 1.0, 10.0);
     sk.startSickness = std::clamp(sk.startSickness, 1.0, 99.0);
