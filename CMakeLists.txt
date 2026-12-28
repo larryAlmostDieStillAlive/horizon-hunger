@@ -68,7 +68,15 @@ target_link_libraries(save_monitor_tests PRIVATE hunger_game)
 # resolution against the real game exe when it is next to the repo (else skipped).
 add_executable(native_tests tests/native_tests.cpp)
 target_link_libraries(native_tests PRIVATE hunger_game)
-set(HFW_EXE "${CMAKE_SOURCE_DIR}/../HorizonForbiddenWest.exe" CACHE FILEPATH "Game exe for signature tests")
+# Default: the repo sits in the game folder. Otherwise set the HFW_EXE
+# environment variable (or -DHFW_EXE=...) to the game's exe.
+if(DEFINED ENV{HFW_EXE})
+    set(HFW_EXE_DEFAULT "$ENV{HFW_EXE}")
+else()
+    set(HFW_EXE_DEFAULT "${CMAKE_SOURCE_DIR}/../HorizonForbiddenWest.exe")
+endif()
+set(HFW_EXE "${HFW_EXE_DEFAULT}" CACHE FILEPATH "Game exe for signature tests")
+file(TO_CMAKE_PATH "${HFW_EXE}" HFW_EXE)
 target_compile_definitions(native_tests PRIVATE HFW_EXE_PATH=L"${HFW_EXE}")
 
 # End-to-end host that pretends to be the game (runs in its own folder).
