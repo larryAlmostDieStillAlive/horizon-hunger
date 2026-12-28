@@ -204,7 +204,7 @@ private:
         // Test only: play Aloy's pain flinch to see how each strength looks.
         if (cfg_.flinchTestKey && flinchKey_.Pressed(cfg_.flinchTestKey, focused)) {
             if (access_->FlinchSupported()) {
-                access_->RequestFlinch((float)cfg_.flinchTestStrength);
+                PlayCramp((float)cfg_.flinchTestStrength);
                 Log(L"Flinch test: strength %.2f", cfg_.flinchTestStrength);
             } else {
                 Log(L"Flinch test: the flinch function was not found in this game build");
@@ -276,10 +276,15 @@ private:
         }
         if (!cramps_.Update(dt, sickness_.Sick(), sickness_.Value(), fromEnd, cfg_.cramps)) return;
         if (!access_->FlinchSupported()) return;
-        access_->RequestFlinch((float)cfg_.cramps.strength);
-        if (cfg_.cramps.cancelCrouch && access_->Crouching().value_or(false)) access_->RequestStance(kStanceStand);
+        PlayCramp((float)cfg_.cramps.strength);
         Log(L"Cramp: Aloy flinches in pain (sickness %.0f, hunger %.0f)", sickness_.Sick() ? sickness_.Value() : 0.0,
             model_.Value());
+    }
+
+    // One cramp: the flinch, and Aloy stands up (crouching or not), which ends stealth.
+    void PlayCramp(float strength) {
+        access_->RequestFlinch(strength);
+        if (cfg_.cramps.cancelCrouch) access_->RequestStance(kStanceStand);
     }
 
     void HandleSaveEvents(bool inGame) {
