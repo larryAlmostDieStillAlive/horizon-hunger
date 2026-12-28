@@ -415,22 +415,26 @@ void RunLocked(const NativeFns& fns, void* entity, const JobRequest& req, JobRes
     EnterCriticalSection(lock);
     __try {
         ReadAndApply(fns, entity, req, res);
-        // Crafting stance, on the player's HumanoidComponent.
-        if (fns.isCrouching && fns.findComponent && fns.humanoidRtti) {
-            if (req.stance >= 0 && fns.setStance) {
-                void* humanoid = fns.findComponent(static_cast<uint8_t*>(entity) + hfw::kEntityComponentCount,
-                                                   fns.humanoidRtti);
-                if (humanoid) {
-                    fns.setStance(humanoid, req.stance);
-                    res->stanceSet = true;
-                }
-            }
-            res->crouching = fns.isCrouching(entity);
-            res->stanceKnown = true;
-        }
     } __finally {
         LeaveCriticalSection(lock);
     }
+}
+
+// Crafting stance, on the player's HumanoidComponent. Runs outside the entity lock:
+// SetStance takes and releases that lock itself, and inside ours it released it
+// once too often (0xC0000008) and the game crashed.
+void ApplyStance(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
+    if (!fns.isCrouching || !fns.findComponent || !fns.humanoidRtti) return;
+    if (req.stance >= 0 && fns.setStance) {
+        void* humanoid =
+            fns.findComponent(static_cast<uint8_t*>(entity) + hfw::kEntityComponentCount, fns.humanoidRtti);
+        if (humanoid) {
+            fns.setStance(humanoid, req.stance);
+            res->stanceSet = true;
+        }
+    }
+    res->crouching = fns.isCrouching(entity);
+    res->stanceKnown = true;
 }
 
 }  // namespace
@@ -446,6 +450,7 @@ void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
         if (!entity) return;
         res->playerPresent = true;
         RunLocked(fns, entity, req, res);
+        ApplyStance(fns, entity, req, res);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         res->faulted = true;
         res->faultCode = GetExceptionCode();

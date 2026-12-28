@@ -366,7 +366,7 @@ TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
 }
 
 TEST(aloy_crouches_while_crafting_and_stands_up_after) {
-    CHECK(!ParseConfig(L"", nullptr).crouchWhileCrafting);  // off: crashed the game when first tried
+    CHECK(ParseConfig(L"", nullptr).crouchWhileCrafting);
     CHECK(!ParseConfig(L"[Crafting]\nCrouchWhileCrafting=false\n", nullptr).crouchWhileCrafting);
     CraftPose p;
     CHECK(p.Update(false, true, false) == kStanceNone);       // not crafting

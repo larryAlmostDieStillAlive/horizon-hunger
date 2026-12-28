@@ -17,8 +17,8 @@ right machine part, or it kills her. Both bars are stored per save.
   hungrier and pulses when you are starving.
 - **Ration crafting** with one key (`F7`): **tap** to pick a recipe, **hold** to
   craft it. A ring fills like the game's own "hold to craft" prompts, and
-  letting go early cancels without spending anything. There is no crafting
-  animation yet.
+  letting go early cancels without spending anything. While you hold, Aloy
+  crouches, and she stands up when it is done (`CrouchWhileCrafting`).
 
   | Recipe | Portions | Hunger | Per portion |
   |---|---|---|---|

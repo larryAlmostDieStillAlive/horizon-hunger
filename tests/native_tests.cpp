@@ -209,7 +209,16 @@ void* FakeFindComponent(void* container, const void* rtti) {
     CHECK(container == g_world->entity.b + hfw::kEntityComponentCount);
     return rtti == g_humanoidRtti.b ? g_humanoid.b : nullptr;
 }
-void FakeSetStance(void* humanoid, int stance) { g_stanceCalls.push_back({humanoid, stance}); }
+// Regression (real game): SetStance takes and releases the entity lock itself;
+// called while the mod held it, the lock was released once too often (0xC0000008, crash).
+bool EntityLockHeldHere() {
+    auto* cs = reinterpret_cast<CRITICAL_SECTION*>(g_world->entity.b + hfw::kEntityLock);
+    return (DWORD)(uintptr_t)cs->OwningThread == GetCurrentThreadId() && cs->RecursionCount > 0;
+}
+void FakeSetStance(void* humanoid, int stance) {
+    CHECK(!EntityLockHeldHere());
+    g_stanceCalls.push_back({humanoid, stance});
+}
 bool FakeIsCrouching(void* entity) {
     CHECK(entity == g_world->entity.b);
     return g_crouching;
