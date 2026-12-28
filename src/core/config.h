@@ -57,6 +57,8 @@ struct TierConfig {
     double maxHealthFraction = 1.0; // cap on current health (fraction of max)
     double drainPerMinute = 0.0;    // % of max health lost per minute
     bool vignette = false;
+    double damageTaken = 1.0;       // hits take this many times the health (>= 1)
+    double concentration = 1.0;     // Concentration (slow-mo bar) capped at this fraction of max
 };
 
 struct Rgba {
@@ -101,9 +103,9 @@ struct SicknessConfig {
     double respawnSickness = 50.0;                 // after dying of sickness (same disease)
     bool killAtFull = true;
     // Debuffs while sickness >= threshold (same fields as the hunger tiers).
-    TierConfig mild{30.0, 0.85, 0.0, false};
-    TierConfig severe{60.0, 0.65, 0.0, false};
-    TierConfig critical{90.0, 0.40, 2.0, true};
+    TierConfig mild{30.0, 0.85, 0.0, false, 1.10, 0.85};
+    TierConfig severe{60.0, 0.65, 0.0, false, 1.25, 0.65};
+    TierConfig critical{90.0, 0.40, 2.0, true, 1.5, 0.40};
     std::wstring doseNames[3] = {L"Light Dose", L"Strong Dose", L"Full Cure"};
     DoseExtras extras;
     DoseConfig doses[4][3] = {
@@ -213,9 +215,9 @@ struct Config {
 
     // [Debuffs]
     bool debuffsEnabled = true;
-    TierConfig hungry{50.0, 0.85, 0.0, false};
-    TierConfig veryHungry{25.0, 0.65, 0.0, false};
-    TierConfig starving{10.0, 0.40, 2.0, true};
+    TierConfig hungry{50.0, 0.85, 0.0, false, 1.10, 0.85};
+    TierConfig veryHungry{25.0, 0.65, 0.0, false, 1.25, 0.65};
+    TierConfig starving{10.0, 0.40, 2.0, true, 1.5, 0.40};
     double drainFloorFraction = 0.05;
     double lastBlockSeconds = 10.0;  // last block: seconds to slide from full health to 1 HP (0 = at once)
 

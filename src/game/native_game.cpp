@@ -136,6 +136,12 @@ const std::vector<TargetDef>& Targets() {
            "49 8B F9 4C 8B F1 48 85 D2",
            Pick::Unique, Start::AtHit}},
          {}},
+        // GetMaxBulletTimeDuration(entity) (verified on 1.5.80.0): FindComponent(entity+0A0h,
+        // BulletTimeComponent RTTI) at +19h/+20h. Gives the Concentration component.
+        {"GetMaxBulletTimeDuration", &AnyShape, nullptr,
+         {{"48 83 EC 28 48 85 C9 75 09 C5 F8 57 C0 48 83 C4 28 C3 48 81 C1 A0 00 00 00 48 8D 15 ? ? ? ? E8",
+           Pick::Unique, Start::AtHit}},
+         {}},
         // The global holding the GameModule: the game's own pause check (verified on 1.5.80.0)
         // mov rax,[rip+GM]; add rcx,-20h; cmp dword [rax+20h],0; jle.
         {"GameModule", &AnyShape, nullptr,
@@ -152,7 +158,7 @@ const std::vector<TargetDef>& Targets() {
 }
 enum TargetIndex {
     kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead,
-    kSetStance, kIsCrouching, kSay, kGameModule, kFlinch
+    kSetStance, kIsCrouching, kSay, kBulletTime, kGameModule, kFlinch
 };
 
 struct Image {
@@ -300,6 +306,13 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.flinch = reinterpret_cast<decltype(f.flinch)>(fn(kFlinch));
     f.sayContextualSpeech = reinterpret_cast<decltype(f.sayContextualSpeech)>(fn(kSay));
     f.gameModuleSlot = fn(kGameModule);
+    if (const uint8_t* bt = found[kBulletTime]) {
+        const uint8_t* find = RipTarget(bt + 0x20, 1, 5);
+        if (img.InCode(find)) {
+            f.bulletTimeFind = reinterpret_cast<decltype(f.bulletTimeFind)>(const_cast<uint8_t*>(find));
+            f.bulletTimeRtti = RipTarget(bt + 0x19, 3, 7);
+        }
+    }
     // IsCrouching: "add rcx,0A0h; lea rdx,[rip+HumanoidComponent RTTI]; call FindComponent" at +9.
     if (const uint8_t* ic = found[kIsCrouching]; ic && found[kSetStance] &&
         std::memcmp(ic + 0x10, "\x48\x8D\x15", 3) == 0 && ic[0x17] == 0xE8) {
@@ -467,6 +480,21 @@ void ApplySpeech(const NativeFns& fns, void* entity, const JobRequest& req, JobR
     res->spoke = true;
 }
 
+// Concentration cap: plain field writes on the component (max +0x58, current +0x5C).
+void ApplyConcentrationCap(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
+    if (!fns.bulletTimeFind || !fns.bulletTimeRtti || req.concentrationCap < 0.0f) return;
+    auto* comp = static_cast<uint8_t*>(
+        fns.bulletTimeFind(static_cast<uint8_t*>(entity) + hfw::kEntityComponentCount, fns.bulletTimeRtti));
+    if (!comp) return;
+    float max = *reinterpret_cast<float*>(comp + 0x58);
+    float* cur = reinterpret_cast<float*>(comp + 0x5C);
+    float cap = max * req.concentrationCap;
+    if (max > 0.0f && *cur > cap) {
+        *cur = cap;
+        res->concentrationCapped = true;
+    }
+}
+
 }  // namespace
 
 void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
@@ -483,6 +511,7 @@ void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
         ApplyStance(fns, entity, req, res);
         ApplyFlinch(fns, entity, req, res);
         ApplySpeech(fns, entity, req, res);
+        ApplyConcentrationCap(fns, entity, req, res);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         res->faulted = true;
         res->faultCode = GetExceptionCode();
@@ -653,6 +682,7 @@ void NativeGame::Submit() {
     req.stance = queuedStance_;
     req.flinch = queuedFlinch_;
     req.speech = queuedSpeech_;
+    req.concentrationCap = concentrationCap_;
     // Death by starvation: the game's Kill, at most once per 10 s (the mod keeps asking during the hold).
     if (queuedLowerHealth_ == 0.0f && killCooldown_ <= 0) {
         req.kill = true;

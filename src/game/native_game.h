@@ -58,6 +58,9 @@ struct NativeFns {
     bool (*isCrouching)(void* entity) = nullptr;
     void* (*findComponent)(void* container, const void* rtti) = nullptr;
     const void* humanoidRtti = nullptr;
+    // Concentration (BulletTimeComponent): found like the humanoid; max +0x58, current +0x5C.
+    void* (*bulletTimeFind)(void* container, const void* rtti) = nullptr;
+    const void* bulletTimeRtti = nullptr;
     // HitReactionComponent_sExportedFlinch(entity, float): Aloy's pain reaction (optional).
     void (*flinch)(void* entity, float strength) = nullptr;
     // ContextualReactionComponent_sExportedSayContextualSpeech(entity, line, nullptr, nullptr):
@@ -95,6 +98,7 @@ struct JobRequest {
     bool showMessage = true;
     int stance = -1;              // EStance to set (0 standing, 1 crouching), -1 = leave it
     float flinch = -1.0f;         // pain flinch strength, < 0 = none
+    float concentrationCap = -1.0f; // Concentration held at or below this fraction of max, < 0 = none
     const void* speech = nullptr; // a contextual speech resource for Aloy to say
 };
 
@@ -113,6 +117,7 @@ struct JobResult {
     bool stanceSet = false;       // the requested stance was applied
     bool flinched = false;
     bool spoke = false;
+    bool concentrationCapped = false;
     int counts[kMaxNativeMeats] = {};
     uint32_t removed[kMaxNativeMeats] = {};
 };
@@ -164,6 +169,7 @@ public:
     void RequestFlinch(float strength) override { queuedFlinch_ = strength; }
     bool SpeechSupported() const override;
     std::optional<bool> Paused() const override;
+    void SetConcentrationCap(float fraction) override { concentrationCap_ = fraction; }
     void RequestSpeech(const void* line) override { queuedSpeech_ = line; }
 
     int MeatTypes() const override { return (int)cfg_.meatItems.size(); }
@@ -193,6 +199,7 @@ private:
     int queuedStance_ = -1;
     float queuedFlinch_ = -1.0f;
     const void* queuedSpeech_ = nullptr;
+    float concentrationCap_ = -1.0f;  // kept: sent with every job
     bool loggedStance_ = false;
     uint32_t queuedRemove_[kMaxNativeMeats] = {};
     uint32_t inFlightRemove_[kMaxNativeMeats] = {};

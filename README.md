@@ -25,6 +25,9 @@ right machine part, or it kills her. Both bars are stored per save.
   pause between cramps). A cramp stands her up if she is crouching, so it
   breaks stealth, and Aloy groans with her own in-game pain line. Everything is
   in `[Cramps]`.
+- **Hunger and sickness weaken Aloy:** each debuff tier also makes hits hurt more
+  (x1.10 / x1.25 / x1.5) and caps her Concentration (85% / 65% / 40%):
+  `DamageTaken` and `Concentration` in `[Debuffs]` and `[Sickness]`.
 - **Pausing stops everything:** in the pause menu, map or inventory (game time
   frozen) the bars, the health drain and the cramps wait for you.
 

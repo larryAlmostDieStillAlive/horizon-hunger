@@ -2,6 +2,8 @@
 
 #include "core/config.h"
 
+#include <optional>
+
 namespace hunger {
 
 enum class Tier { Satiated, Hungry, VeryHungry, Starving, Empty };
@@ -13,7 +15,14 @@ struct DebuffState {
     double maxHealthFraction = 1.0;
     double drainPerMinute = 0.0;
     bool vignette = false;
+    double damageTaken = 1.0;    // multiplier on hits (1 = normal)
+    double concentration = 1.0;  // Concentration cap, fraction of max (1 = no cap)
 };
+
+// Health after a hit when damage taken is raised: the drop from prevHp to hp, less
+// the part the mod itself caused (ownDrop: drain, health cap), taken "multiplier" times.
+// nullopt when there is nothing to add (no penalty, healing, noise, dead). Never below 1 HP.
+std::optional<double> ExtraDamageHealth(double prevHp, double hp, double multiplier, double ownDrop);
 
 Tier TierFor(double hunger, const Config& config);
 DebuffState DebuffsFor(double hunger, const Config& config);

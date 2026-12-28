@@ -274,6 +274,9 @@ private:
         bool lastSick = sickness_.Sick() && !sickness_.IsFull() && sickness_.Value() > 100.0 - LastBlockSize(cfg_);
         if ((lastHunger || lastSick) && !awaitingRespawn_ && !paused && hp && *hp > 1.0)
             access_->LowerHealthTo(LastBlockHealth(*hp, maxHp, dt, cfg_.lastBlockSeconds));
+        HandleExtraDamage(hp, maxHp, debuffs, dt, paused || lastHunger || lastSick);
+        access_->SetConcentrationCap(!paused && !awaitingRespawn_ && debuffs.concentration < 1.0
+                                         ? (float)debuffs.concentration : -1.0f);
         HandleDeath(hp, maxHp);
 
         // ---- timers ----
@@ -290,6 +293,25 @@ private:
     }
 
     // Pain cramps: Aloy's flinch; a cramp also stands her up, which breaks stealth.
+    // Hunger / sickness make hits hurt more: each drop in health that the mod did not
+    // cause itself (drain, health cap) is taken again (damageTaken - 1) times.
+    void HandleExtraDamage(std::optional<double> hp, double maxHp, const DebuffState& d, double dt, bool skip) {
+        std::optional<double> prev = lastHp_;
+        lastHp_ = hp;
+        // Our own write reaches the health read a job later: do not take it for a hit.
+        extraSettle_ = std::max(0.0, extraSettle_ - dt);
+        if (extraSettle_ > 0.0 || skip || awaitingRespawn_ || !hp || !prev || maxHp <= 0.0 || maxHp != lastMaxHp_) {
+            lastMaxHp_ = maxHp;
+            return;
+        }
+        double ownDrop = std::max(0.0, *prev - d.maxHealthFraction * maxHp) +
+                         2.0 * maxHp * d.drainPerMinute / 100.0 * dt / 60.0;
+        if (auto target = ExtraDamageHealth(*prev, *hp, d.damageTaken, ownDrop)) {
+            access_->LowerHealthTo(*target);
+            extraSettle_ = 0.5;
+        }
+    }
+
     void HandleCramps(double dt, bool active) {
         cramps_.SetHud(cfg_.hud);
         int fromEnd = model_.IsEmpty() ? -1 : HungerBlockFromEnd(model_.Value(), cfg_.hud.blocks);
@@ -643,6 +665,9 @@ private:
     LoadGate<SaveEvent> loadGate_;  // which full save read is a real load (see load_gate.h)
     bool lastInGame_ = false;
     bool lastPaused_ = false;
+    std::optional<double> lastHp_;
+    double lastMaxHp_ = 0.0;
+    double extraSettle_ = 0.0;
     RationCrafter crafter_;
     std::vector<CraftOption> options_;   // what the craft key can make right now
     bool diedOfSickness_ = false;

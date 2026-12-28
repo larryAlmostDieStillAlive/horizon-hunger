@@ -704,6 +704,41 @@ TEST(cost_coefficient_scales_every_craft_in_whole_items) {
 }
 
 // Hearty always asks for blue food, Feast always for purple; Small follows the bar only.
+// Hunger and sickness tiers also make Aloy take more damage and cap her Concentration.
+TEST(tiers_raise_damage_taken_and_cap_concentration) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK_NEAR(DebuffsFor(100, c).damageTaken, 1.0, 1e-9);
+    CHECK_NEAR(DebuffsFor(100, c).concentration, 1.0, 1e-9);
+    CHECK_NEAR(DebuffsFor(40, c).damageTaken, 1.10, 1e-9);
+    CHECK_NEAR(DebuffsFor(40, c).concentration, 0.85, 1e-9);
+    CHECK_NEAR(DebuffsFor(20, c).damageTaken, 1.25, 1e-9);
+    CHECK_NEAR(DebuffsFor(5, c).damageTaken, 1.5, 1e-9);
+    CHECK_NEAR(DebuffsFor(5, c).concentration, 0.40, 1e-9);
+    DebuffState sick = SicknessDebuffs(95, true, c);
+    CHECK_NEAR(sick.damageTaken, 1.5, 1e-9);
+    CHECK_NEAR(sick.concentration, 0.40, 1e-9);
+    CHECK_NEAR(SicknessDebuffs(40, true, c).damageTaken, 1.10, 1e-9);
+    DebuffState w = WorstDebuffs(DebuffsFor(40, c), sick);
+    CHECK_NEAR(w.damageTaken, 1.5, 1e-9);
+    CHECK_NEAR(w.concentration, 0.40, 1e-9);
+    Config e = ParseConfig(L"[Debuffs]\nHungryDamageTaken=2\nHungryConcentration=0.3\n[Sickness]\nMildDamageTaken=0.5\n", nullptr);
+    CHECK_NEAR(DebuffsFor(40, e).damageTaken, 2.0, 1e-9);
+    CHECK_NEAR(DebuffsFor(40, e).concentration, 0.3, 1e-9);
+    CHECK_NEAR(SicknessDebuffs(40, true, e).damageTaken, 1.0, 1e-9);  // never below 1: no protection
+}
+
+// A hit takes "multiplier" times the health; the mod's own drops are not hits.
+TEST(hits_take_extra_health_when_damage_taken_is_raised) {
+    CHECK_NEAR(*ExtraDamageHealth(100, 80, 1.5, 0), 70.0, 1e-9);
+    CHECK(!ExtraDamageHealth(100, 80, 1.0, 0));    // no penalty
+    CHECK(!ExtraDamageHealth(80, 100, 1.5, 0));    // healing
+    CHECK(!ExtraDamageHealth(100, 99.8, 1.5, 0));  // noise
+    CHECK(!ExtraDamageHealth(100, 97, 1.5, 3));    // the mod's own drain or cap
+    CHECK_NEAR(*ExtraDamageHealth(100, 90, 2.0, 3), 83.0, 1e-9);  // only the hit part is scaled
+    CHECK(!ExtraDamageHealth(10, 0, 2.0, 0));      // dead: the game handles it
+    CHECK_NEAR(*ExtraDamageHealth(10, 2, 3.0, 0), 1.0, 1e-9);  // never kills: down to 1 HP
+}
+
 TEST(bigger_rations_always_ask_for_better_food) {
     Config c = ParseConfig(L"", nullptr);
     struct WatchAll : MeatInventory {

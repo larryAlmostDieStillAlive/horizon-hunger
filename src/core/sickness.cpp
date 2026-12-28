@@ -108,6 +108,8 @@ DebuffState SicknessDebuffs(double sickness, bool sick, const Config& c) {
     d.maxHealthFraction = t->maxHealthFraction;
     d.drainPerMinute = t->drainPerMinute;
     d.vignette = t->vignette;
+    d.damageTaken = t->damageTaken;
+    d.concentration = t->concentration;
     return d;
 }
 
@@ -116,6 +118,8 @@ DebuffState WorstDebuffs(const DebuffState& a, const DebuffState& b) {
     d.maxHealthFraction = std::min(a.maxHealthFraction, b.maxHealthFraction);
     d.drainPerMinute = std::max(a.drainPerMinute, b.drainPerMinute);
     d.vignette = a.vignette || b.vignette;
+    d.damageTaken = std::max(a.damageTaken, b.damageTaken);
+    d.concentration = std::min(a.concentration, b.concentration);
     return d;
 }
 

@@ -159,6 +159,10 @@ void ReadTier(Reader& r, const wchar_t* prefix, TierConfig* tier) {
     r.Number(L"debuffs", (p + L"maxhealth").c_str(), &tier->maxHealthFraction);
     r.Number(L"debuffs", (p + L"healthdrainperminute").c_str(), &tier->drainPerMinute);
     r.Boolean(L"debuffs", (p + L"vignette").c_str(), &tier->vignette);
+    r.Number(L"debuffs", (p + L"damagetaken").c_str(), &tier->damageTaken);
+    r.Number(L"debuffs", (p + L"concentration").c_str(), &tier->concentration);
+    tier->damageTaken = std::clamp(tier->damageTaken, 1.0, 10.0);
+    tier->concentration = std::clamp(tier->concentration, 0.0, 1.0);
     tier->maxHealthFraction = std::clamp(tier->maxHealthFraction, 0.05, 1.0);
     tier->drainPerMinute = std::max(0.0, tier->drainPerMinute);
 }
@@ -551,6 +555,10 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
         r.Number(L"sickness", (p + L"maxhealth").c_str(), &t->maxHealthFraction);
         r.Number(L"sickness", (p + L"healthdrainperminute").c_str(), &t->drainPerMinute);
         r.Boolean(L"sickness", (p + L"vignette").c_str(), &t->vignette);
+    r.Number(L"sickness", (p + L"damagetaken").c_str(), &t->damageTaken);
+    r.Number(L"sickness", (p + L"concentration").c_str(), &t->concentration);
+    t->damageTaken = std::clamp(t->damageTaken, 1.0, 10.0);
+    t->concentration = std::clamp(t->concentration, 0.0, 1.0);
         t->maxHealthFraction = std::clamp(t->maxHealthFraction, 0.05, 1.0);
         t->drainPerMinute = std::max(0.0, t->drainPerMinute);
     };

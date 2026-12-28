@@ -38,6 +38,8 @@ public:
     virtual bool FlinchSupported() const { return false; }
     virtual void RequestFlinch(float /*strength*/) {}
     virtual bool SpeechSupported() const { return false; }
+    // Concentration (slow-mo bar) held at or below this fraction of its max; < 0 = no cap.
+    virtual void SetConcentrationCap(float /*fraction*/) {}
     // Whether game time is frozen (pause menu, map, inventory). nullopt = unknown.
     virtual std::optional<bool> Paused() const { return std::nullopt; }
     virtual void RequestSpeech(const void* /*line*/) {}

@@ -39,8 +39,17 @@ DebuffState DebuffsFor(double hunger, const Config& c) {
         d.maxHealthFraction = t->maxHealthFraction;
         d.drainPerMinute = t->drainPerMinute;
         d.vignette = t->vignette;
+        d.damageTaken = t->damageTaken;
+        d.concentration = t->concentration;
     }
     return d;
+}
+
+std::optional<double> ExtraDamageHealth(double prevHp, double hp, double multiplier, double ownDrop) {
+    if (multiplier <= 1.0 || hp <= 0.0) return std::nullopt;
+    double hit = prevHp - hp - std::max(0.0, ownDrop);
+    if (hit < 0.5) return std::nullopt;  // healing, the mod's own drop, or float noise
+    return std::max(1.0, hp - hit * (multiplier - 1.0));
 }
 
 double DecayPerSecond(const Config& c) { return 100.0 / (c.secondsToEmpty); }

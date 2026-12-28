@@ -203,10 +203,13 @@ JobRequest MeatRequest() {
 // Stance: the humanoid component is looked up in the entity's component
 // container (entity + 0xA0) by its RTTI, like HumanoidComponent_sExportedIsCrouching does.
 Blob<0x40> g_humanoidRtti, g_humanoid;
+Blob<0x40> g_bulletRtti;
+Blob<0x80> g_bullet;  // BulletTimeComponent (Concentration): max +0x58, current +0x5C
 bool g_crouching = false;
 std::vector<std::pair<void*, int>> g_stanceCalls;
 void* FakeFindComponent(void* container, const void* rtti) {
     CHECK(container == g_world->entity.b + hfw::kEntityComponentCount);
+    if (rtti == g_bulletRtti.b) return g_bullet.b;
     return rtti == g_humanoidRtti.b ? g_humanoid.b : nullptr;
 }
 // Regression (real game): SetStance takes and releases the entity lock itself;
@@ -241,6 +244,8 @@ NativeFns StanceFns() {
     f.isCrouching = &FakeIsCrouching;
     f.flinch = &FakeFlinch;
     f.sayContextualSpeech = &FakeSay;
+    f.bulletTimeFind = &FakeFindComponent;
+    f.bulletTimeRtti = g_bulletRtti.b;
     return f;
 }
 
@@ -302,6 +307,30 @@ TEST(game_is_paused_when_game_time_is_frozen) {
     CHECK(!GamePaused(&none).has_value() && !GamePaused(nullptr).has_value());
     void* bad = reinterpret_cast<void*>(0x10);
     CHECK(!GamePaused(&bad).has_value());
+}
+
+// Concentration cap: current (+0x5C) is held at or below cap x max (+0x58).
+TEST(job_caps_concentration_below_its_max) {
+    FakeWorld w;
+    g_world = &w;
+    auto set = [](float max, float cur) {
+        std::memcpy(g_bullet.b + 0x58, &max, 4);
+        std::memcpy(g_bullet.b + 0x5C, &cur, 4);
+    };
+    auto cur = [] { float v; std::memcpy(&v, g_bullet.b + 0x5C, 4); return v; };
+    JobResult res;
+    JobRequest req = MeatRequest();
+    set(10.0f, 9.0f);
+    RunGameJob(StanceFns(), req, &res);  // no cap requested
+    CHECK(cur() == 9.0f && !res.concentrationCapped);
+    req.concentrationCap = 0.5f;
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(cur() == 5.0f && res.concentrationCapped);
+    set(10.0f, 3.0f);
+    RunGameJob(StanceFns(), req, &res);  // already below: untouched
+    CHECK(cur() == 3.0f && !res.concentrationCapped);
+    RunGameJob(FakeFns(), req, &res);    // not found in this build
+    CHECK(!res.faulted && !res.concentrationCapped);
 }
 
 // A loaded game resource: vtable pointer (inside the game image) then its GGUUID.
@@ -693,6 +722,7 @@ TEST(signatures_resolve_on_the_real_game_exe) {
             CHECK(rva((void*)f.flinch) == k->flinch);  // jmp target of HitReactionComponent_sExportedFlinch
             CHECK(rva((void*)f.sayContextualSpeech) == k->say);  // jmp target of ..._sExportedSayContextualSpeech
             CHECK(rva((void*)f.gameModuleSlot) == k->gameModule);  // global holding the GameModule
+            CHECK(f.bulletTimeFind == f.findComponent && f.bulletTimeRtti != nullptr);  // Concentration
         }
     }
     FreeLibrary(h);
