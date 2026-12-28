@@ -28,6 +28,18 @@ struct HudState {
     double recipeRestore = 0.0;
     double recipeAlpha = 0.0;      // recipe line visibility
     int totalMeat = -1;            // -1 = unknown (no meat pointers)
+    // Cost line of the selected option, e.g. "3 WILD MEAT + 3 GREEN MEAT -> +55   HAVE 4".
+    // When set it replaces the "n MEAT" line built from recipeCost/totalMeat.
+    std::wstring recipeDetail;
+    bool recipeAfford = true;
+    bool recipeMedicine = false;
+
+    // Sickness bar (second row, only while sick).
+    bool sick = false;
+    double sickness = 0.0;
+    double sickPending = 0.0;      // medicine still being applied, drawn as a light area
+    std::wstring diseaseName;      // e.g. "Grazer Fever"
+    std::wstring cureHint;         // e.g. "CURE: GRAZER CIRCULATOR (GRAZER)"
     // Controls hint, drawn as a key cap and gamepad button glyphs.
     bool showControls = false;
     std::wstring controlKey;       // e.g. "F7"; empty = no keyboard key

@@ -314,15 +314,6 @@ void* FindInventory(void* entity) {
     return nullptr;
 }
 
-bool ItemMatches(const uint8_t* key, void* item, const uint8_t id[16]) {
-    if (std::memcmp(key, id, 16) == 0) return true;
-    void* proxy = At<void*>(item, hfw::kItemResource);
-    if (!proxy) return false;
-    void* locator = *static_cast<void**>(proxy);
-    if (!locator) return false;
-    return std::memcmp(static_cast<uint8_t*>(locator) + hfw::kLocatorUuid, id, 16) == 0;
-}
-
 void ReadAndApply(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
     float hp = fns.getHealth(entity);
     float maxHp = fns.getMaxHealth(entity);
@@ -359,8 +350,13 @@ void ReadAndApply(const NativeFns& fns, void* entity, const JobRequest& req, Job
         if (At<int>(a, hfw::kAssocHash) == 0) continue;
         void* item = At<void*>(a, hfw::kAssocValue);
         if (!item) continue;
+        // The entry key, then the item's resource UUID: compared against every watched item.
+        const uint8_t* resource = nullptr;
+        if (void* proxy = At<void*>(item, hfw::kItemResource))
+            if (void* locator = *static_cast<void**>(proxy)) resource = static_cast<uint8_t*>(locator) + hfw::kLocatorUuid;
         for (int m = 0; m < req.meatTypes; ++m) {
-            if (!ItemMatches(a, item, req.meatIds[m])) continue;
+            if (std::memcmp(a, req.meatIds[m], 16) != 0 && !(resource && std::memcmp(resource, req.meatIds[m], 16) == 0))
+                continue;
             res->counts[m] += (int)At<uint32_t>(item, hfw::kItemAmount);
             if (!first[m]) first[m] = item;
             break;

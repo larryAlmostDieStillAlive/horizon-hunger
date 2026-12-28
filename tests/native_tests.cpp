@@ -218,6 +218,21 @@ TEST(job_reads_health_and_meat_counts_from_player_inventory) {
     CHECK(w.setHealthCalls == 0 && w.removals.empty());  // read-only request
 }
 
+TEST(job_reads_every_watched_item_food_and_cures) {
+    FakeWorld w;
+    g_world = &w;
+    JobRequest req = MeatRequest();
+    CHECK(req.meatTypes > 100);  // food + every disease cure
+    // The last watched item (a cure) owned in slot 2.
+    std::memcpy(w.junk.locator.b + hfw::kLocatorUuid, req.meatIds[req.meatTypes - 1], 16);
+    JobResult res;
+    RunGameJob(FakeFns(), req, &res);
+    CHECK(res.ran && !res.faulted);
+    CHECK(res.counts[0] == 7 && res.counts[1] == 3);
+    CHECK(res.counts[req.meatTypes - 1] == 40);
+    CHECK(res.counts[req.meatTypes - 2] == 0);
+}
+
 TEST(job_lowers_health_only_when_higher) {
     FakeWorld w;
     g_world = &w;
@@ -299,7 +314,7 @@ TEST(native_game_snapshots_queues_and_applies_requests_on_job_thread) {
     g_world = &w;
     Config cfg;
     NativeGame game(FakeFns(), cfg);
-    CHECK(game.HealthSupported() && game.MeatSupported() && game.MeatTypes() == 4);
+    CHECK(game.HealthSupported() && game.MeatSupported() && game.MeatTypes() == (int)cfg.meatItems.size());
 
     game.Poll(0.1);  // submits the first job
     CHECK(!game.InGame() && !game.Health());

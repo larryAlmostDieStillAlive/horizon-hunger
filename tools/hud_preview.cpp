@@ -31,7 +31,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!d2d || !dw || !wic) return 1;
 
     const float scale = 2.0f;  // zoomed for inspection
-    const UINT W = 1400, H = 1300;
+    const UINT W = 1400, H = 3800;
     IWICBitmap* bmp = nullptr;
     wic->CreateBitmap(W, H, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bmp);
     ID2D1RenderTarget* rt = nullptr;
@@ -82,6 +82,39 @@ int wmain(int argc, wchar_t** argv) {
     add(L"Hungry, crafting Hearty Ration (60%)", 41, [&](HudState& s) { recipe(s, 1, 7); s.crafting = true; s.craftProgress = 0.6; });
     add(L"Very hungry, eating (pending +55)", 18, [&](HudState& s) { s.pending = 55; s.flash = 0.4; recipe(s, 1, 4); });
     add(L"Starving, not enough meat", 6, [&](HudState& s) { recipe(s, 2, 2); s.toast = L"NOT ENOUGH MEAT"; s.toastAlpha = 1; });
+    auto sick = [&](HudState& s, const wchar_t* disease, const wchar_t* hint, double value) {
+        s.sick = true;
+        s.sickness = value;
+        s.diseaseName = disease;
+        s.cureHint = hint;
+    };
+    add(L"Food by hunger: white + green", 45, [&](HudState& s) {
+        recipe(s, 1, 9);
+        s.recipeDetail = L"3 WILD MEAT + 3 GREEN MEAT  \u2192  +55     HAVE 4";
+    });
+    add(L"Sick (tier 1), mild", 70, [&](HudState& s) {
+        sick(s, L"Rust Cough", L"CURE: METAL SHARDS  (ANY MACHINE, CRATES, SELLING)", 22);
+    });
+    add(L"Sick (tier 2), medicine selected", 55, [&](HudState& s) {
+        sick(s, L"Grazer Fever", L"CURE: GRAZER CIRCULATOR  (GRAZER)", 48);
+        s.recipeName = L"Strong Dose";
+        s.recipeMedicine = true;
+        s.recipeAlpha = 1;
+        s.recipeDetail = L"2 GRAZER CIRCULATOR  \u2192  -45     HAVE 3";
+    });
+    add(L"Sick, taking medicine (cure in progress)", 55, [&](HudState& s) {
+        sick(s, L"Grazer Fever", L"CURE: GRAZER CIRCULATOR  (GRAZER)", 64);
+        s.sickPending = 45;
+        s.recipeName = L"Strong Dose";
+        s.recipeMedicine = true;
+        s.recipeAlpha = 1;
+        s.crafting = true;
+        s.craftProgress = 0.7;
+        s.recipeDetail = L"2 GRAZER CIRCULATOR  \u2192  -45     HAVE 1";
+    });
+    add(L"Sick (tier 4), critical", 20, [&](HudState& s) {
+        sick(s, L"Tideripper Plague", L"CURE: APEX TIDERIPPER HEART  (APEX TIDERIPPER)", 93);
+    });
     add(L"Debug panel", 63, [&](HudState& s) {
         s.debugLines = {L"Health: 412.0 / 500.0 (OK)   cap 100%", L"Meat1 'Meat': 7 (OK)",
                         L"Save: loaded quicksave0.dat -> 63.0", L"Decay: 5.0 h to empty, active"};

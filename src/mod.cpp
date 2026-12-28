@@ -11,6 +11,7 @@
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/save_registry.h"
+#include "core/sickness.h"
 #include <memory>
 
 #include "game/game_access.h"
@@ -23,7 +24,8 @@
 namespace hunger {
 namespace {
 
-constexpr wchar_t kVersion[] = L"1.3.0";
+constexpr wchar_t kVersion[] = L"1.4.0";
+constexpr wchar_t kModName[] = L"Horizon Hunger";
 std::atomic<bool> g_stop{false};
 
 std::wstring ModuleDir(HMODULE self) {
@@ -127,11 +129,12 @@ public:
         : dir_(ModuleDir(self)),
           registry_(dir_ + L"\\HungerMod_state.ini"),
           model_(cfg_),
+          sickness_(cfg_),
           crafter_(cfg_) {}
 
     void Run() {
         LogOpen(dir_ + L"\\HungerMod.log");
-        Log(L"HungerMod %s starting (folder %s)", kVersion, dir_.c_str());
+        Log(L"%s %s starting (folder %s)", kModName, kVersion, dir_.c_str());
         LoadConfig();
         access_ = CreateGameAccess(cfg_);
         model_.SetValue(cfg_.startHunger);
@@ -162,7 +165,7 @@ public:
         overlay_.Stop();
         monitor_.Stop();
         registry_.Store();
-        Log(L"HungerMod stopped");
+        Log(L"%s stopped", kModName);
     }
 
 private:
@@ -172,6 +175,7 @@ private:
         for (const auto& w : warnings) Log(L"Config: %s", w.c_str());
         configWarnings_ = warnings.size();
         model_.SetConfig(cfg_);
+        sickness_.SetConfig(cfg_);
         crafter_.SetConfig(cfg_);
         detector_.Reset();
         if (access_) access_->SetConfig(cfg_);
@@ -213,18 +217,22 @@ private:
         bool settled = decayGate_.Update(inGame, dt, cfg_.startDelaySeconds);
         bool active = settled && (focused || !cfg_.decayOnlyWhenFocused) && !awaitingRespawn_;
         model_.Tick(dt, active);
+        HandleSickness(dt, active);
 
         HandleCrafting(dt, focused);
         HandleGameMeatUse(dt);
 
         // ---- debuffs + death ----
-        DebuffState debuffs = DebuffsFor(model_.Value(), cfg_);
+        DebuffState debuffs = WorstDebuffs(DebuffsFor(model_.Value(), cfg_),
+                                           SicknessDebuffs(sickness_.Value(), sickness_.Sick(), cfg_));
         // Applied by the backend against the live health and real elapsed time
         // (native mode applies them on the game thread, between our reads).
         access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, cfg_.drainFloorFraction, maxHp);
-        // Last HUD block: Aloy is held at 1 HP (what the game's SetHealth(0) does); an empty bar kills.
-        if (!model_.IsEmpty() && model_.Value() < LastBlockSize(cfg_) && !awaitingRespawn_ && hp && *hp > 1.0)
-            access_->LowerHealthTo(1.0);
+        // Last block of either bar: Aloy is held at 1 HP (what the game's SetHealth(0) does);
+        // an empty hunger bar or a full sickness bar kills.
+        bool lastHunger = !model_.IsEmpty() && model_.Value() < LastBlockSize(cfg_);
+        bool lastSick = sickness_.Sick() && !sickness_.IsFull() && sickness_.Value() > 100.0 - LastBlockSize(cfg_);
+        if ((lastHunger || lastSick) && !awaitingRespawn_ && hp && *hp > 1.0) access_->LowerHealthTo(1.0);
         HandleDeath(hp, maxHp);
 
         // ---- timers ----
@@ -232,7 +240,7 @@ private:
         recipeTimer_ = std::max(0.0, recipeTimer_ - dt);
         toastTimer_ = std::max(0.0, toastTimer_ - dt);
         double wantVisible = 1.0;
-        if (cfg_.hud.autoHide && model_.Value() >= cfg_.hud.autoHideAbove && model_.Pending() <= 0 &&
+        if (cfg_.hud.autoHide && !sickness_.Sick() && model_.Value() >= cfg_.hud.autoHideAbove && model_.Pending() <= 0 &&
             !crafter_.Crafting() && recipeTimer_ <= 0 && toastTimer_ <= 0)
             wantVisible = 0.0;
         visibility_ += std::clamp(wantVisible - visibility_, -dt * 2.0, dt * 4.0);
@@ -244,15 +252,27 @@ private:
         for (const SaveEvent& ev : monitor_.Drain()) {
             if (ev.kind == SaveEvent::Kind::Written) {
                 double value = std::min(100.0, model_.Value() + model_.Pending());  // queued food counts as eaten
-                registry_.Record(ev.name, value, ev.fileTime);
+                SaveRegistry::State state;
+                state.hunger = value;
+                if (const Disease* d = sickness_.Current()) {
+                    state.disease = d->name;
+                    state.sickness = std::max(0.1, sickness_.Value() - sickness_.PendingCure());  // queued medicine counts as taken
+                }
+                registry_.Record(ev.name, state, ev.fileTime);
                 registry_.Store();
                 lastSaveInfo_ = L"saved " + ev.name + L" <- " + std::to_wstring((int)std::lround(value));
-                Log(L"Game saved %s: hunger %.1f stored", ev.name.c_str(), value);
+                Log(L"Game saved %s: hunger %.1f, sickness %s %.1f stored", ev.name.c_str(), value,
+                    state.disease.empty() ? L"none" : state.disease.c_str(), state.sickness);
             } else {
-                auto stored = registry_.Lookup(ev.name, ev.fileTime);
-                double value = stored.value_or(cfg_.startHunger);
-                if (awaitingRespawn_) value = std::max(value, cfg_.respawnHunger);
+                auto stored = registry_.LookupState(ev.name, ev.fileTime);
+                double value = stored ? stored->hunger : cfg_.startHunger;
+                if (awaitingRespawn_ && !diedOfSickness_) value = std::max(value, cfg_.respawnHunger);
                 model_.SetValue(value);
+                if (stored) sickness_.Set(stored->disease, stored->sickness);
+                else sickness_.Clear();
+                if (awaitingRespawn_ && diedOfSickness_ && sickness_.Sick())
+                    sickness_.Start(sickness_.DiseaseIndex(), std::min(sickness_.Value(), cfg_.sickness.respawnSickness));
+                diedOfSickness_ = false;
                 awaitingRespawn_ = false;
                 deathTimer_ = 0;
                 detector_.SuppressFor(10.0);  // inventory changes during loading are not cooking
@@ -274,20 +294,37 @@ private:
             Log(L"Crafting: no meat source (native mode unavailable and no [Meat1] Count pointer)");
             warnedNoMeat_ = true;
         }
-        CraftEvent ev = crafter_.Update(held, model_.Value() + model_.Pending(), dt, *access_);
+        double hunger = model_.Value() + model_.Pending();
+        options_ = FoodOptions(cfg_, hunger, *access_);
+        if (const Disease* d = sickness_.Current()) {
+            int cure = NativeItems() ? IndexOfItem(cfg_.meatItems, d->cure.guid) : -1;
+            for (CraftOption& o : MedicineOptions(cfg_, d->tier, cure, d->cure.name)) options_.push_back(o);
+        }
+        CraftEvent ev = crafter_.Update(held, options_, hunger, dt, *access_);
         switch (ev.result) {
             case CraftResult::Crafted: {
                 for (size_t i = 0; i < ev.consumed.size(); ++i) detector_.ExpectDecrease((int)i, ev.consumed[i]);
-                model_.Feed(ev.restore);
+                const CraftOption& o = options_[ev.option];
+                if (ev.medicine) {
+                    sickness_.Treat(ev.amount);
+                    Log(L"Took %s for %s: -%.0f sickness", o.name.c_str(),
+                        sickness_.Current() ? sickness_.Current()->name.c_str() : L"?", ev.amount);
+                } else {
+                    model_.Feed(ev.amount);
+                    Log(L"Crafted %s: +%.0f hunger", o.name.c_str(), ev.amount);
+                }
                 flash_ = 1.0;
                 recipeTimer_ = 3.0;
-                Log(L"Crafted %s: +%.0f hunger", cfg_.recipes[ev.recipe].name.c_str(), ev.restore);
                 break;
             }
             case CraftResult::RecipeChanged: recipeTimer_ = 3.0; break;
-            case CraftResult::NotEnoughMeat:
-                Toast(access_->MeatSupported() ? L"NOT ENOUGH MEAT" : L"MEAT NOT CONFIGURED (SEE INI)", true);
+            case CraftResult::NotEnoughMeat: {
+                bool med = crafter_.Selected() >= 0 && options_[crafter_.Selected()].medicine;
+                if (!access_->MeatSupported()) Toast(L"MEAT NOT CONFIGURED (SEE INI)", true);
+                else if (med && !NativeItems()) Toast(L"MEDICINE NEEDS NATIVE GAME ACCESS", true);
+                else Toast(med ? L"NOT ENOUGH CURE ITEMS" : L"NOT ENOUGH FOOD", true);
                 break;
+            }
             case CraftResult::Full: Toast(L"NOT HUNGRY", true); break;
             case CraftResult::WriteFailed: Toast(L"CRAFTING FAILED", true); Log(L"Crafting: writing meat count failed"); break;
             case CraftResult::NoRecipe: Toast(L"NO RECIPES ENABLED", true); break;
@@ -297,10 +334,38 @@ private:
         if (crafter_.Crafting()) recipeTimer_ = std::max(recipeTimer_, 1.0);
     }
 
+    // Native backend reading the full item list (food + cures).
+    bool NativeItems() const { return access_->MeatTypes() == (int)cfg_.meatItems.size() && !cfg_.meatItems.empty(); }
+
+    // Meat items only (the game spending machine parts must not feed you).
+    bool IsMeat(int index) const {
+        if (!NativeItems()) return true;
+        const uint8_t* g = cfg_.meatItems[index].guid;
+        for (const auto* list : {&cfg_.food.white, &cfg_.food.green, &cfg_.food.blue})
+            if (IndexOfItem(*list, g) >= 0) return true;
+        return false;
+    }
+
+    void HandleSickness(double dt, bool active) {
+        int started = sickness_.Tick(dt, active, model_.Value());
+        if (started >= 0) {
+            const Disease& d = Diseases()[started];
+            std::wstring name = d.name;
+            std::transform(name.begin(), name.end(), name.begin(), ::towupper);
+            Toast(L"YOU CAUGHT " + name, true);
+            Log(L"Sickness: caught %s (tier %d), cure: %s from %s", d.name.c_str(), d.tier, d.cure.name.c_str(),
+                d.source.c_str());
+        }
+        if (sickness_.JustCured()) {
+            Toast(L"CURED", false);
+            Log(L"Sickness: cured");
+        }
+    }
+
     void HandleGameMeatUse(double dt) {
         if (!access_->MeatSupported()) return;
         std::vector<std::optional<int>> counts(access_->MeatTypes());
-        for (int i = 0; i < (int)counts.size(); ++i) counts[i] = access_->Count(i);
+        for (int i = 0; i < (int)counts.size(); ++i) counts[i] = IsMeat(i) ? access_->Count(i) : std::nullopt;
         totalMeat_ = 0;
         bool known = false;
         for (auto& c : counts)
@@ -317,10 +382,14 @@ private:
     }
 
     void HandleDeath(const std::optional<double>& hp, double maxHp) {
-        if (!cfg_.killAtZero || !model_.IsEmpty()) {
-            if (awaitingRespawn_ && !model_.IsEmpty()) awaitingRespawn_ = false;
+        bool starved = cfg_.killAtZero && model_.IsEmpty();
+        bool sick = cfg_.sickness.killAtFull && sickness_.IsFull();
+        if (!starved && !sick && !awaitingRespawn_) return;
+        if (awaitingRespawn_ && !starved && !sick && !diedOfSickness_) {  // fed after starving
+            awaitingRespawn_ = false;
             return;
         }
+        if (!awaitingRespawn_) diedOfSickness_ = !starved;
         if (!access_->HealthSupported()) {
             if (!warnedNoHealth_) Log(L"Hunger reached 0 but health is unavailable (no native access, no [Game] Health)");
             warnedNoHealth_ = true;
@@ -330,7 +399,7 @@ private:
             if (!hp) return;
             awaitingRespawn_ = true;
             deathTimer_ = 0;
-            Log(L"Starved: setting health to 0");
+            Log(diedOfSickness_ ? L"Died of sickness: setting health to 0" : L"Starved: setting health to 0");
         }
         if (deathTimer_ < cfg_.deathHoldSeconds) {
             deathTimer_ += 1.0 / 30.0;
@@ -339,9 +408,15 @@ private:
         }
         // Respawned without a detected save load (e.g. checkpoint in memory).
         if (hp && maxHp > 0 && *hp > 0.5 * maxHp) {
-            model_.SetValue(cfg_.respawnHunger);
+            if (diedOfSickness_ && sickness_.Sick()) {
+                sickness_.Start(sickness_.DiseaseIndex(), cfg_.sickness.respawnSickness);
+                Log(L"Respawn detected: sickness set to %.1f", cfg_.sickness.respawnSickness);
+            } else {
+                model_.SetValue(cfg_.respawnHunger);
+                Log(L"Respawn detected: hunger set to %.1f", cfg_.respawnHunger);
+            }
             awaitingRespawn_ = false;
-            Log(L"Respawn detected: hunger set to %.1f", cfg_.respawnHunger);
+            diedOfSickness_ = false;
         }
     }
 
@@ -366,12 +441,33 @@ private:
         h.crafting = crafter_.Crafting();
         h.craftProgress = crafter_.Progress();
         int sel = crafter_.Selected();
-        if (sel >= 0) {
-            const RecipeConfig& r = cfg_.recipes[sel];
-            h.recipeName = r.name;
-            h.recipeCost = r.meatCost;
-            h.recipeRestore = r.restore;
+        if (sel >= 0 && sel < (int)options_.size()) {
+            const CraftOption& o = options_[sel];
+            h.recipeName = o.name;
+            h.recipeMedicine = o.medicine;
             h.recipeAlpha = std::min(1.0, recipeTimer_ / 0.4);
+            // "3 WILD MEAT + 3 GREEN MEAT  ->  +55     HAVE 4"
+            std::wstring line;
+            for (const Ingredient& part : o.parts) {
+                if (!line.empty()) line += L" + ";
+                line += std::to_wstring(part.count) + L" " + part.label;
+            }
+            int have = 0;
+            h.recipeAfford = PlanCost(o, *access_, nullptr, &have);
+            wchar_t buf[64];
+            swprintf_s(buf, L"  \u2192  %s%d     HAVE %d", o.medicine ? L"-" : L"+", (int)std::lround(o.amount), have);
+            line += buf;
+            std::transform(line.begin(), line.end(), line.begin(), ::towupper);
+            h.recipeDetail = line;
+        }
+        if (const Disease* d = sickness_.Current()) {
+            h.sick = true;
+            h.sickness = sickness_.Value();
+            h.sickPending = sickness_.PendingCure();
+            h.diseaseName = d->name;
+            std::wstring hint = L"CURE: " + d->cure.name + L"  (" + d->source + L")";
+            std::transform(hint.begin(), hint.end(), hint.begin(), ::towupper);
+            h.cureHint = hint;
         }
         h.totalMeat = totalMeat_;
         h.showControls = cfg_.hud.showControls && cfg_.craftEnabled;
@@ -390,12 +486,29 @@ private:
                 swprintf_s(buf, L"Health: unavailable (no native access, [Game] Health not set)");
             h.debugLines.push_back(buf);
             if (!access_->MeatSupported()) h.debugLines.push_back(L"Meat: no source");
+            // Food items you have, plus the current cure (the full list has ~170 items).
+            int cure = sickness_.Current() && NativeItems() ? IndexOfItem(cfg_.meatItems, sickness_.Current()->cure.guid) : -1;
+            std::wstring food;
             for (int i = 0; i < access_->MeatTypes(); ++i) {
+                bool isFood = !NativeItems() || i < (int)(cfg_.food.white.size() + cfg_.food.green.size() +
+                                                          cfg_.food.blue.size() + cfg_.food.purple.size());
+                if (!isFood && i != cure) continue;
                 auto c = access_->Count(i);
-                swprintf_s(buf, L"Meat%d '%s': %s", i + 1, access_->MeatName(i).c_str(),
-                           c ? std::to_wstring(*c).c_str() : L"(unreadable)");
-                h.debugLines.push_back(buf);
+                if (i == cure) {
+                    swprintf_s(buf, L"Cure '%s': %s", access_->MeatName(i).c_str(), c ? std::to_wstring(*c).c_str() : L"(unreadable)");
+                    h.debugLines.push_back(buf);
+                } else if (!c || *c > 0) {
+                    food += (food.empty() ? L"" : L", ") + access_->MeatName(i) + L" " + (c ? std::to_wstring(*c) : L"?");
+                }
             }
+            h.debugLines.push_back(L"Food: " + (food.empty() ? std::wstring(L"none") : food));
+            if (const Disease* d = sickness_.Current())
+                swprintf_s(buf, L"Sickness %.2f (-%.1f queued)  %s (tier %d)", sickness_.Value(), sickness_.PendingCure(),
+                           d->name.c_str(), d->tier);
+            else
+                swprintf_s(buf, L"Sickness: healthy   next roll: chance T1 %.1f%% .. T4 %.1f%%",
+                           DiseaseChance(cfg_, 1, model_.Value()) * 100, DiseaseChance(cfg_, 4, model_.Value()) * 100);
+            h.debugLines.push_back(buf);
             swprintf_s(buf, L"Hunger %.2f (+%.1f queued)  %s  decay %s", model_.Value(), model_.Pending(),
                        TierName(h.tier),
                        !(inGame && focused) ? L"paused"
@@ -414,7 +527,10 @@ private:
     Config cfg_;
     SaveRegistry registry_;
     HungerModel model_;
+    SicknessModel sickness_;
     RationCrafter crafter_;
+    std::vector<CraftOption> options_;   // what the craft key can make right now
+    bool diedOfSickness_ = false;
     MeatUseDetector detector_;
     DecayGate decayGate_;
     std::unique_ptr<GameAccess> access_;

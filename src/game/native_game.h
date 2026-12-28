@@ -10,7 +10,7 @@
 
 namespace hunger {
 
-constexpr int kMaxNativeMeats = 8;
+constexpr int kMaxNativeMeats = 256;  // food items + every disease cure
 
 // Structure offsets of the game (Decima engine, HFW PC). Facts from public
 // reverse-engineering research, checked against game version 1.0.37.0.

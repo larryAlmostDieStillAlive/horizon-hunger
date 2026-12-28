@@ -18,6 +18,7 @@ constexpr float kLabelSize = 11, kInfoSize = 10.5f, kDebugSize = 11;
 constexpr float kBlocksY = kPad + 16;
 constexpr float kInfoY = kBlocksY + kBlockH + 6;
 constexpr float kDebugLine = 14;
+constexpr float kRow = kInfoY - kPad + 6;  // height of one bar row (the sickness bar sits below hunger)
 
 D2D1_COLOR_F C(const Rgba& c, float alpha = 1.0f) { return D2D1::ColorF(c.r, c.g, c.b, c.a * alpha); }
 D2D1_COLOR_F Mix(const Rgba& a, const Rgba& b, float t, float alpha = 1.0f) {
@@ -254,7 +255,7 @@ IDWriteTextFormat* HudRenderer::Format(const std::wstring& family, float size, D
 D2D1_SIZE_F HudRenderer::LayoutSize(const HudStyle& s, float scale, size_t debugLines) const {
     float w = kPad + kIcon + kIconGap + s.blocks * (kBlockW + kBlockGap) + kSkew + 60 + kPad;
     w = std::max(w, kPad + kIcon + kIconGap + 300.0f);  // room for the recipe line
-    float h = kInfoY + 14 + kPad;
+    float h = kInfoY + kRow + 28 + kPad;  // room for the sickness row and its cure line
     if (debugLines) {
         w = std::max(w, 520.0f);
         h += 6 + debugLines * kDebugLine;
@@ -350,7 +351,7 @@ void HudRenderer::Draw(ID2D1RenderTarget* rt, const HudStyle& s, const HudState&
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(meat.x - 1.6f * u, meat.y - 1.6f * u), 2.0f * u, 1.6f * u), brush);
 
         // ---- hold-to-craft ring ----
-        if (st.crafting) {
+        if (st.crafting && !st.recipeMedicine) {
             float rr = 17.5f * k;
             brush->SetColor(D2D1::ColorF(0, 0, 0, 0.45f * vis));
             rt->DrawEllipse(D2D1::Ellipse(c, rr, rr), brush, 2.6f * k);
@@ -422,22 +423,130 @@ void HudRenderer::Draw(ID2D1RenderTarget* rt, const HudStyle& s, const HudState&
             text(buf, tx, kBlocksY - 3, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(tierFill, 0.85f * vis), 0.5f);
         }
 
+        // ---- sickness bar: a second row, yellow -> purple -> red blocks ----
+        float infoY = kInfoY;
+        if (st.sick) {
+            const float dy = kRow;
+            infoY += dy;
+            double sick = std::clamp(st.sickness, 0.0, 100.0);
+            double after = std::clamp(st.sickness - st.sickPending, 0.0, 100.0);
+            int lastBlock = std::clamp((int)std::ceil(sick / per) - 1, 0, n - 1);
+            auto blockColor = [&](int i) -> const Rgba& {
+                if (i < s.sickLowBlocks) return s.sickLow;
+                if (i < s.sickLowBlocks + s.sickMidBlocks) return s.sickMid;
+                return s.sickHigh;
+            };
+            const Rgba& head = blockColor(lastBlock);
+            bool critical = lastBlock >= s.sickLowBlocks + s.sickMidBlocks;
+            float spulse = critical ? 0.70f + 0.30f * std::sin((float)st.time * 4.5f) : 1.0f;
+
+            // Icon: the same diamond frame, with a medical cross.
+            D2D1_POINT_2F sc = D2D1::Point2F(c.x, c.y + dy * k);
+            ID2D1PathGeometry* sd = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&sd))) {
+                ID2D1GeometrySink* sink = nullptr;
+                sd->Open(&sink);
+                sink->BeginFigure(D2D1::Point2F(sc.x, sc.y - r), D2D1_FIGURE_BEGIN_FILLED);
+                D2D1_POINT_2F pts[3] = {{sc.x + r, sc.y}, {sc.x, sc.y + r}, {sc.x - r, sc.y}};
+                sink->AddLines(pts, 3);
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                sink->Release();
+                brush->SetColor(C(s.empty, vis));
+                rt->FillGeometry(sd, brush);
+                brush->SetColor(Mix(s.outline, head, 0.6f * spulse, vis * 1.6f));
+                rt->DrawGeometry(sd, brush, 1.2f * k);
+                sd->Release();
+            }
+            brush->SetColor(C(head, vis * spulse));
+            rt->FillRectangle(D2D1::RectF(sc.x - 1.8f * k, sc.y - 6.0f * k, sc.x + 1.8f * k, sc.y + 6.0f * k), brush);
+            rt->FillRectangle(D2D1::RectF(sc.x - 6.0f * k, sc.y - 1.8f * k, sc.x + 6.0f * k, sc.y + 1.8f * k), brush);
+            if (st.crafting && st.recipeMedicine) {
+                float rr = 17.5f * k;
+                brush->SetColor(D2D1::ColorF(0, 0, 0, 0.45f * vis));
+                rt->DrawEllipse(D2D1::Ellipse(sc, rr, rr), brush, 2.6f * k);
+                if (ID2D1PathGeometry* arc = Arc(d2d_, sc, rr, (float)st.craftProgress)) {
+                    brush->SetColor(C(white, vis));
+                    rt->DrawGeometry(arc, brush, 2.0f * k);
+                    arc->Release();
+                }
+            }
+
+            // Label: SICKNESS · DISEASE NAME
+            float sw = s.showLabel ? text(s.sicknessLabel, x0, kPad + dy, kLabelSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                                          C(white, 0.9f * vis), 2.0f)
+                                   : 0.0f;
+            std::wstring dn = st.diseaseName;
+            std::transform(dn.begin(), dn.end(), dn.begin(), ::towupper);
+            text(std::wstring(s.showLabel ? L"\u00B7  " : L"") + dn, x0 + sw + (s.showLabel ? 6 : 0), kPad + dy,
+                 kLabelSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(head, vis * spulse), 2.0f);
+
+            for (int i = 0; i < n; ++i) {
+                float bx = (x0 + i * (kBlockW + kBlockGap)) * k;
+                float by = (kBlocksY + dy) * k;
+                ID2D1PathGeometry* g = Parallelogram(d2d_, bx, by, kBlockW * k, kBlockH * k, kSkew * k);
+                if (!g) continue;
+                brush->SetColor(C(shadow, vis));
+                rt->SetTransform(D2D1::Matrix3x2F::Translation(1, 1) * saved);
+                rt->FillGeometry(g, brush);
+                rt->SetTransform(saved);
+                brush->SetColor(C(s.empty, vis));
+                rt->FillGeometry(g, brush);
+                auto fillPart = [&](double from, double to, D2D1_COLOR_F color) {
+                    double a = std::clamp((from - i * per) / per, 0.0, 1.0);
+                    double b = std::clamp((to - i * per) / per, 0.0, 1.0);
+                    if (b <= a) return;
+                    float left = bx + (float)a * (kBlockW + kSkew) * k;
+                    float right = bx + (float)b * (kBlockW + kSkew) * k;
+                    rt->PushAxisAlignedClip(D2D1::RectF(left, by - 1, right, by + kBlockH * k + 1), D2D1_ANTIALIAS_MODE_ALIASED);
+                    brush->SetColor(color);
+                    rt->FillGeometry(g, brush);
+                    rt->PopAxisAlignedClip();
+                };
+                const Rgba& bc = blockColor(i);
+                fillPart(0, after, C(bc, vis * (critical ? spulse : 1.0f)));  // what stays after the medicine
+                fillPart(after, sick, C(bc, 0.38f * vis));                    // being cured
+                brush->SetColor(C(s.outline, vis));
+                rt->DrawGeometry(g, brush, 1.0f * k);
+                g->Release();
+            }
+            float stx = x0 + n * (kBlockW + kBlockGap) + kSkew + 4;
+            if (s.showPercent) {
+                wchar_t buf[16];
+                swprintf_s(buf, L"%d%%", (int)std::ceil(sick));
+                stx += text(buf, stx, kBlocksY + dy - 3, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(white, 0.9f * vis), 0.5f) + 4;
+            }
+            if (st.sickPending > 0.5) {
+                wchar_t buf[16];
+                swprintf_s(buf, L"-%d", (int)std::ceil(st.sickPending));
+                text(buf, stx, kBlocksY + dy - 3, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(head, 0.85f * vis), 0.5f);
+            }
+        }
+
         // ---- recipe / toast line ----
         if (st.toastAlpha > 0.01 && !st.toast.empty()) {
-            text(st.toast, x0, kInfoY, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            text(st.toast, x0, infoY, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                  D2D1::ColorF(0.95f, 0.45f, 0.35f, (float)st.toastAlpha * vis), 1.5f);
         } else if (st.recipeAlpha > 0.01 && !st.recipeName.empty()) {
             float a = (float)st.recipeAlpha * vis;
             std::wstring name = st.recipeName;
             std::transform(name.begin(), name.end(), name.begin(), ::towupper);
-            float w = text(L"\u25C6 " + name, x0, kInfoY, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(white, a), 1.5f);
+            float w = text(L"\u25C6 " + name, x0, infoY, kInfoSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(white, a), 1.5f);
             wchar_t buf[96];
-            if (st.totalMeat >= 0)
-                swprintf_s(buf, L"%d MEAT  \u2192  +%d     HAVE %d", st.recipeCost, (int)std::lround(st.recipeRestore), st.totalMeat);
-            else
-                swprintf_s(buf, L"%d MEAT  \u2192  +%d", st.recipeCost, (int)std::lround(st.recipeRestore));
-            bool afford = st.totalMeat < 0 || st.totalMeat >= st.recipeCost;
-            text(buf, x0 + w + 10, kInfoY, kInfoSize, DWRITE_FONT_WEIGHT_NORMAL,
+            std::wstring line;
+            bool afford;
+            if (!st.recipeDetail.empty()) {
+                line = st.recipeDetail;
+                afford = st.recipeAfford;
+            } else {
+                if (st.totalMeat >= 0)
+                    swprintf_s(buf, L"%d MEAT  \u2192  +%d     HAVE %d", st.recipeCost, (int)std::lround(st.recipeRestore), st.totalMeat);
+                else
+                    swprintf_s(buf, L"%d MEAT  \u2192  +%d", st.recipeCost, (int)std::lround(st.recipeRestore));
+                line = buf;
+                afford = st.totalMeat < 0 || st.totalMeat >= st.recipeCost;
+            }
+            text(line, x0 + w + 10, infoY, kInfoSize, DWRITE_FONT_WEIGHT_NORMAL,
                  afford ? D2D1::ColorF(0.85f, 0.85f, 0.82f, a) : D2D1::ColorF(0.95f, 0.45f, 0.35f, a), 1.0f);
         }
         // ---- discreet controls hint, fades out while the recipe line shows ----
@@ -446,20 +555,26 @@ void HudRenderer::Draw(ID2D1RenderTarget* rt, const HudStyle& s, const HudState&
             std::wstring name = st.recipeName;
             std::transform(name.begin(), name.end(), name.begin(), ::towupper);
             const float size = kInfoSize * 0.85f;
-            const float y = kInfoY + 1;
+            const float y = infoY + 1;
             D2D1_COLOR_F dimText = D2D1::ColorF(0.85f, 0.85f, 0.82f, 0.55f * hintAlpha);
             float hx = x0;
             if (!name.empty())
                 hx += text(name, hx, y, size, DWRITE_FONT_WEIGHT_SEMI_BOLD, C(white, 0.6f * hintAlpha), 1.2f) + 8;
             GlyphStyle gs{s.empty, s.outline, s.fill, hintAlpha};
-            hx = DrawControls(rt, brush, gs, st.controlKey, st.controlPad, hx, kInfoY - 1, k, text, measure, dimText);
-            text(L"TAP NEXT  \u00B7  HOLD EAT", hx + 6, y, size, DWRITE_FONT_WEIGHT_NORMAL, dimText, 0.8f);
+            hx = DrawControls(rt, brush, gs, st.controlKey, st.controlPad, hx, infoY - 1, k, text, measure, dimText);
+            text(st.recipeMedicine ? L"TAP NEXT  \u00B7  HOLD TAKE" : L"TAP NEXT  \u00B7  HOLD EAT", hx + 6, y, size,
+                 DWRITE_FONT_WEIGHT_NORMAL, dimText, 0.8f);
+        }
+        // ---- what cures the disease, under everything while sick ----
+        if (st.sick && !st.cureHint.empty()) {
+            text(st.cureHint, x0, infoY + 14, kInfoSize * 0.85f, DWRITE_FONT_WEIGHT_NORMAL,
+                 D2D1::ColorF(0.85f, 0.85f, 0.82f, 0.55f * vis), 0.8f);
         }
     }
 
     // ---- debug panel ----
     if (!st.debugLines.empty()) {
-        float y = kInfoY + 14 + 6;
+        float y = kInfoY + kRow + 28 + 6;
         D2D1_SIZE_F size = LayoutSize(s, 1.0f, st.debugLines.size());
         brush->SetColor(D2D1::ColorF(0, 0, 0, 0.6f));
         rt->FillRectangle(D2D1::RectF(kPad * k, (y - 3) * k, (size.width - kPad) * k,
