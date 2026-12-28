@@ -1,7 +1,7 @@
 # Builds, tests and packs the release zip into dist\.
 # The zip holds only what players need: no source paths, build steps or
 # development notes (checked below; packing fails if any slips in).
-param([string]$Version = '1.5.0')
+param([string]$Version = '2.0.0')
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -10,7 +10,9 @@ try {
     $stage = Join-Path 'dist' $name
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory -Force $stage | Out-Null
-    Copy-Item build\Release\winmm.dll, HungerMod.ini, docs\hud_preview.png $stage
+    Copy-Item build\Release\HungerMod.dll, HungerMod.ini, docs\hud_preview.png $stage
+    Copy-Item LICENSE (Join-Path $stage 'LICENSE.txt')
+    [IO.File]::WriteAllText((Join-Path (Resolve-Path $stage) 'NOTICE.txt'), ([IO.File]::ReadAllText((Resolve-Path NOTICE))).Replace('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.txt'))
     Copy-Item install\install.ps1, install\install.bat, install\uninstall.ps1, install\uninstall.bat $stage
 
     # Documents ship as plain .txt. The README loses its development section,
@@ -42,6 +44,7 @@ try {
 
     $zip = Join-Path 'dist' "$name.zip"
     if (Test-Path $zip) { Remove-Item $zip }
-    Compress-Archive -Path "$stage\*" -DestinationPath $zip
+    # One top folder, so extracting next to other mods' zips never mixes their files.
+    Compress-Archive -Path $stage -DestinationPath $zip
     Write-Host "Packed $zip"
 } finally { Pop-Location }

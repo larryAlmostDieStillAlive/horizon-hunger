@@ -1,7 +1,8 @@
 // End-to-end test host, built as "HorizonForbiddenWest.exe". It owns fake
 // health/meat values in its own memory, writes a HungerMod.ini that points at
-// them, loads the real winmm.dll proxy and checks what the mod does:
-//   - winmm exports are forwarded (timeGetTime works through the proxy)
+// them, loads mods\HungerMod\HungerMod.dll the way LarrysModLoader does and
+// checks what the mod does:
+//   - its log and state files are written in its own folder
 //   - hunger debuffs cap health, and an empty bar sets health to 0
 //   - meat spent by the "game" is detected
 //   - a save written to the save folder is recorded in HungerMod_state.ini
@@ -35,6 +36,7 @@ static std::string ReadAll(const std::wstring& path) {
 int wmain() {
     std::wstring dir = Dir();
     std::wstring saves = dir + L"\\saves";
+    std::wstring modDir = dir + L"\\mods\\HungerMod";  // the mod's own folder
     CreateDirectoryW(saves.c_str(), nullptr);
 
     char ini[2048];
@@ -48,15 +50,15 @@ int wmain() {
              "[Meat1]\nName=Test Meat\nCount=HorizonForbiddenWest.exe+%llX\nType=int32\n",
              Rva(&g_health), Rva(&g_maxHealth), savesA, Rva(&g_meat));
     {
-        std::ofstream f(dir + L"\\HungerMod.ini", std::ios::binary);
+        std::ofstream f(modDir + L"\\HungerMod.ini", std::ios::binary);
         f << ini;
     }
 
-    HMODULE proxy = LoadLibraryW((dir + L"\\winmm.dll").c_str());
-    if (!proxy) { std::printf("FAIL: could not load winmm.dll proxy (%lu)\n", GetLastError()); return 1; }
-    auto tgt = reinterpret_cast<DWORD(WINAPI*)()>(GetProcAddress(proxy, "timeGetTime"));
-    bool forwarded = tgt && tgt() > 0;
-    std::printf("%s winmm forwarding (timeGetTime)\n", forwarded ? "PASS" : "FAIL");
+    for (auto f : {L"\\HungerMod.log", L"\\HungerMod_state.ini"}) DeleteFileW((dir + f).c_str());  // nothing may land here
+    DeleteFileW((modDir + L"\\HungerMod.log").c_str());
+    DeleteFileW((modDir + L"\\HungerMod_state.ini").c_str());
+    HMODULE mod = LoadLibraryExW((modDir + L"\\HungerMod.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!mod) { std::printf("FAIL: could not load mods\\HungerMod\\HungerMod.dll (%lu)\n", GetLastError()); return 1; }
 
     float minHealth = 500.0f;
     bool capped = false, dead = false, heldAtOne = false;
@@ -79,8 +81,9 @@ int wmain() {
     }
     Sleep(300);
 
-    std::string log = ReadAll(dir + L"\\HungerMod.log");
-    std::string state = ReadAll(dir + L"\\HungerMod_state.ini");
+    std::string log = ReadAll(modDir + L"\\HungerMod.log");
+    std::string state = ReadAll(modDir + L"\\HungerMod_state.ini");
+    bool inModDir = !log.empty() && !state.empty() && GetFileAttributesW((dir + L"\\HungerMod.log").c_str()) == INVALID_FILE_ATTRIBUTES;
     bool meatSeen = log.find("Game used 2 meat") != std::string::npos;
     bool saved = state.find("quicksave0.dat") != std::string::npos;
     bool starvedLogged = log.find("Starved") != std::string::npos;
@@ -93,7 +96,8 @@ int wmain() {
     std::printf("%s starvation set health to 0\n", dead && starvedLogged ? "PASS" : "FAIL");
     std::printf("%s game meat use detected\n", meatSeen ? "PASS" : "FAIL");
     std::printf("%s save recorded in state file\n", saved ? "PASS" : "FAIL");
-    bool ok = forwarded && fellBack && capped && heldAtOne && dead && starvedLogged && meatSeen && saved;
+    std::printf("%s log and state written in mods\\HungerMod\\\n", inModDir ? "PASS" : "FAIL");
+    bool ok = inModDir && fellBack && capped && heldAtOne && dead && starvedLogged && meatSeen && saved;
     std::fflush(stdout);
     ExitProcess(ok ? 0 : 1);  // never FreeLibrary: the mod thread is still running
 }

@@ -6,7 +6,8 @@ the food in your inventory to refill it, hunger makes you weaker, and an empty b
 catches one of 148 diseases: a second bar fills up until you cure it with the
 right machine part, or it kills her. Both bars are stored per save.
 
-(The files keep their old names: `winmm.dll`, `HungerMod.ini`, `HungerMod.log`.)
+Horizon Hunger runs on [LarrysModLoader](https://github.com/larryAlmostDieStillAlive/LarrysModLoader),
+so it works alongside other mods. Its files live in `mods\HungerMod\`.
 
 ![HUD preview](docs/hud_preview.png)
 
@@ -98,18 +99,24 @@ right machine part, or it kills her. Both bars are stored per save.
 
 ## Install
 
-1. Download the release zip and extract it **into the game folder** (next to
-   `HorizonForbiddenWest.exe`).
-2. Run `install.bat`. It copies Windows' own 64-bit `winmm.dll` as
-   `winmm_orig.dll` and puts the mod's `winmm.dll` next to the game.
+1. Install [LarrysModLoader](https://github.com/larryAlmostDieStillAlive/LarrysModLoader/releases)
+   first (once, it is shared by every mod that uses it).
+2. Extract the Horizon Hunger zip **into the game folder** (next to
+   `HorizonForbiddenWest.exe`). It makes a `HorizonHunger-v<version>` folder;
+   run `install.bat` inside it. The mod goes into `mods\HungerMod\`. You can
+   delete the extracted folder afterwards.
 3. Set the game to **Borderless** or **Windowed** display mode. The HUD is an
    overlay window and cannot appear over exclusive fullscreen.
 4. Play. There is nothing to set up: the mod finds Aloy's health and your meat
-   by itself. Check `HungerMod.log` for the line
+   by itself. Check `mods\HungerMod\HungerMod.log` for the line
    `Game access: native (...)` to confirm.
 
+**Updating from 1.x:** install LarrysModLoader (it replaces the old
+`winmm.dll`), then this version. The installer moves your `HungerMod.ini` and
+saved hunger into `mods\HungerMod\`, so nothing is lost.
+
 To uninstall, run `uninstall.bat`. Your ini and hunger state are kept unless you
-run `uninstall.ps1 -All`.
+run `uninstall.ps1 -All`. LarrysModLoader and other mods are not touched.
 
 ## Automatic game access (default)
 
@@ -194,21 +201,20 @@ the bar (`[Hud] ShowControls`, on by default); it fades with the rest of the HUD
 Hunger duration is `[Hunger] SecondsToEmpty` (24000 = 6 h 40 min, one block every
 40 min). Old ini files with `HoursToEmpty` still work.
 
-## Files in the game folder
+## Files in mods\HungerMod\
 
 | File | What it is |
 |---|---|
-| `winmm.dll` | The mod (a proxy that forwards everything to `winmm_orig.dll`) |
-| `winmm_orig.dll` | Copy of Windows' `winmm.dll` |
+| `HungerMod.dll` | The mod, loaded by LarrysModLoader |
 | `HungerMod.ini` | Settings |
 | `HungerMod_state.ini` | Hunger and sickness per save file (delete it to reset) |
 | `HungerMod.log` | Log of the last session. Read it first when something does not work |
 
 ## How it works
 
-- **Loading:** the game imports `WINMM.dll`, so a `winmm.dll` placed next to the
-  exe is loaded first. Every winmm function is forwarded to the real one, and
-  the mod starts on its own thread.
+- **Loading:** LarrysModLoader (the game's `winmm.dll`) loads
+  `mods\HungerMod\HungerMod.dll` when the game starts, and the mod starts on its
+  own thread.
 - **Saves:** a folder watcher records hunger whenever a `*.dat` save is written.
   File API hooks (MinHook) detect when the game reads most of a save, which
   means it is loading that save. Game 1.5 reads a save in 256 KB pieces, one
@@ -255,8 +261,9 @@ Tests:
   real layout, and the signatures against the real `HorizonForbiddenWest.exe`
   when it sits next to the repo or the `HFW_EXE` environment variable points
   to it (otherwise that case is skipped).
-- `e2e_fake_game`: a fake `HorizonForbiddenWest.exe` loads the real proxy and
-  checks the health cap, death, meat detection and save recording.
+- `e2e_fake_game`: a fake `HorizonForbiddenWest.exe` loads the real
+  `mods\HungerMod\HungerMod.dll` and checks the health cap, death, meat
+  detection, save recording and that its files stay in its own folder.
 
 `hud_preview.exe out.png` renders the HUD states to an image.
 

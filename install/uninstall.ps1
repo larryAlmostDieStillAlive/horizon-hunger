@@ -1,5 +1,5 @@
-# Removes Horizon Hunger from the game folder. Keeps HungerMod.ini and the hunger
-# state unless -All is given.
+# Removes Horizon Hunger (mods\HungerMod\). Keeps HungerMod.ini and the saved
+# hunger unless -All is given. LarrysModLoader and other mods are not touched.
 param([string]$GameDir, [switch]$All)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -8,16 +8,12 @@ if (-not $GameDir) {
 }
 if (-not (Test-Path (Join-Path $GameDir 'HorizonForbiddenWest.exe'))) { throw "HorizonForbiddenWest.exe not found in $GameDir" }
 
-$dll = Join-Path $GameDir 'winmm.dll'
-if (Test-Path $dll) {
-    $text = [System.Text.Encoding]::Unicode.GetString([System.IO.File]::ReadAllBytes($dll))
-    if (-not $text.Contains('HungerMod.ini')) { throw "$dll is not HungerMod; not touching it." }
-    Remove-Item $dll
-}
-Remove-Item (Join-Path $GameDir 'winmm_orig.dll') -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $GameDir 'HungerMod.log') -ErrorAction SilentlyContinue
+$modDir = Join-Path $GameDir 'mods\HungerMod'
+if (-not (Test-Path $modDir)) { Write-Host "Horizon Hunger is not installed in $GameDir"; return }
 if ($All) {
-    Remove-Item (Join-Path $GameDir 'HungerMod.ini') -ErrorAction SilentlyContinue
-    Remove-Item (Join-Path $GameDir 'HungerMod_state.ini') -ErrorAction SilentlyContinue
+    Remove-Item $modDir -Recurse -Force
+} else {
+    Get-ChildItem $modDir -File | Where-Object { $_.Name -notin 'HungerMod.ini', 'HungerMod_state.ini' } | Remove-Item
 }
 Write-Host "Horizon Hunger removed from $GameDir"
+if (-not $All) { Write-Host "  Kept mods\HungerMod\HungerMod.ini and HungerMod_state.ini (run uninstall.ps1 -All to delete them)." }

@@ -48,12 +48,12 @@ target_link_libraries(hunger_game PUBLIC hunger_core minhook_static shell32 ole3
 add_library(hunger_ui STATIC src/ui/hud_renderer.cpp src/ui/overlay.cpp)
 target_link_libraries(hunger_ui PUBLIC hunger_core d2d1 dwrite)
 
-# The mod itself: winmm.dll proxy loaded by the game.
-add_library(winmm_proxy SHARED src/dllmain.cpp src/mod.cpp)
-set_target_properties(winmm_proxy PROPERTIES OUTPUT_NAME winmm)
-target_link_libraries(winmm_proxy PRIVATE hunger_game hunger_ui delayimp)
-# Graphics DLLs load only when the overlay starts, not inside the game's import phase.
-target_link_options(winmm_proxy PRIVATE /DELAYLOAD:d2d1.dll /DELAYLOAD:dwrite.dll)
+# The mod itself: HungerMod.dll, loaded by LarrysModLoader from mods\HungerMod\.
+add_library(hunger_mod SHARED src/dllmain.cpp src/mod.cpp)
+set_target_properties(hunger_mod PROPERTIES OUTPUT_NAME HungerMod)
+target_link_libraries(hunger_mod PRIVATE hunger_game hunger_ui delayimp)
+# Graphics DLLs load only when the overlay starts.
+target_link_options(hunger_mod PRIVATE /DELAYLOAD:d2d1.dll /DELAYLOAD:dwrite.dll)
 
 add_executable(hud_preview tools/hud_preview.cpp)
 target_link_libraries(hud_preview PRIVATE hunger_ui windowscodecs ole32)
@@ -85,16 +85,11 @@ add_executable(fake_game tests/fake_game.cpp)
 set_target_properties(fake_game PROPERTIES OUTPUT_NAME HorizonForbiddenWest
     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/e2e
     RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/e2e)
-add_dependencies(fake_game winmm_proxy)
-# A 32-bit cmake.exe sees SysWOW64 through "System32"; Sysnative is the real 64-bit folder.
-if(EXISTS "$ENV{SystemRoot}/Sysnative/winmm.dll")
-    set(SYSTEM_WINMM "$ENV{SystemRoot}/Sysnative/winmm.dll")
-else()
-    set(SYSTEM_WINMM "$ENV{SystemRoot}/System32/winmm.dll")
-endif()
+add_dependencies(fake_game hunger_mod)
+# The mod sits where LarrysModLoader expects it: mods\HungerMod\HungerMod.dll.
 add_custom_command(TARGET fake_game POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:winmm_proxy> ${CMAKE_BINARY_DIR}/e2e/winmm.dll
-    COMMAND ${CMAKE_COMMAND} -E copy ${SYSTEM_WINMM} ${CMAKE_BINARY_DIR}/e2e/winmm_orig.dll)
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/e2e/mods/HungerMod
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:hunger_mod> ${CMAKE_BINARY_DIR}/e2e/mods/HungerMod/HungerMod.dll)
 
 enable_testing()
 add_test(NAME hunger_tests COMMAND hunger_tests)

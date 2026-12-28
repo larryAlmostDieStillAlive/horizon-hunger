@@ -1,9 +1,8 @@
-// winmm.dll proxy: every winmm export is forwarded to winmm_orig.dll (a copy of
-// the system DLL, see src/proxy/winmm.def). Loading it starts the mod thread.
+// HungerMod.dll: LarrysModLoader loads it from mods\HungerMod\. Loading it starts
+// the mod thread; the mod's files (ini, log, state) live next to this DLL.
 #include <windows.h>
 
 #include "mod.h"
-#include "proxy/winmm_exports.h"
 
 namespace {
 
@@ -26,7 +25,7 @@ DWORD WINAPI ModThread(LPVOID self) {
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(module);
-        if (!IsGameProcess()) return TRUE;  // plain proxy anywhere else
+        if (!IsGameProcess()) return TRUE;  // only ever runs inside the game
         // Never do real work under the loader lock: start a thread instead.
         HANDLE t = CreateThread(nullptr, 0, ModThread, module, 0, nullptr);
         if (t) CloseHandle(t);
