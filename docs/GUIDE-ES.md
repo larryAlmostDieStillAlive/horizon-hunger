@@ -3,7 +3,7 @@
 ## No hace falta configurar nada
 
 Desde la versión 1.1 el mod encuentra solo la vida de Aloy y la carne del
-inventario (modo `auto`, verificado con la versión 1.0.37.0 del juego). No hace
+inventario (modo `auto`, verificado con las versiones 1.0.37.0 y 1.5.80.0 del juego). No hace
 falta Cheat Engine.
 
 1. Instala el mod y pon el juego en modo **Sin bordes** (Borderless).

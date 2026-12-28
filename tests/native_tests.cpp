@@ -479,6 +479,43 @@ TEST(signatures_do_not_match_a_foreign_exe) {
     CHECK(!ResolveNativeFns(nullptr, &f, &log));
 }
 
+namespace {
+// Known addresses per game version. 1.0.37.0 was checked by hand with dumpbin;
+// 1.5.80.0 (the final patch) by three independent searches agreeing: exact
+// patterns, script export names and shape-checked short patterns.
+struct KnownRvas {
+    const wchar_t* version;
+    uintptr_t player, maxHealth, health, setHealth, createJob, submitJob, removeItem, queue, kill, isDead;
+};
+const KnownRvas kKnown[] = {
+    {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0},
+    {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220},
+};
+
+std::wstring ExeVersion(const wchar_t* path) {
+    DWORD dummy = 0, size = GetFileVersionInfoSizeW(path, &dummy);
+    if (!size) return {};
+    std::vector<uint8_t> data(size);
+    VS_FIXEDFILEINFO* fi = nullptr;
+    UINT len = 0;
+    if (!GetFileVersionInfoW(path, 0, size, data.data()) || !VerQueryValueW(data.data(), L"\\", (void**)&fi, &len))
+        return {};
+    wchar_t buf[64];
+    swprintf_s(buf, L"%u.%u.%u.%u", HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS),
+               HIWORD(fi->dwFileVersionLS), LOWORD(fi->dwFileVersionLS));
+    return buf;
+}
+
+// The addresses for the exe under test, or nullptr for a version not in the table.
+const KnownRvas* KnownFor(const wchar_t* path) {
+    std::wstring v = ExeVersion(path);
+    std::printf("    game exe version %ls\n", v.c_str());
+    for (const auto& k : kKnown)
+        if (v == k.version) return &k;
+    return nullptr;
+}
+}  // namespace
+
 TEST(signatures_resolve_on_the_real_game_exe) {
     HMODULE h = LoadLibraryExW(HFW_EXE_PATH, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if (!h) {
@@ -491,19 +528,20 @@ TEST(signatures_resolve_on_the_real_game_exe) {
     bool ok = ResolveNativeFns(base, &f, &log);
     for (auto& l : log) std::printf("    %ls\n", l.c_str());
     CHECK(ok);
-    if (ok) {
+    const KnownRvas* k = KnownFor(HFW_EXE_PATH);
+    if (!k) std::printf("    note: no known addresses for this version, only resolution is checked\n");
+    if (ok && k) {
         auto rva = [&](const void* p) { return (uintptr_t)p - (uintptr_t)base; };
-        // Addresses found by hand with dumpbin on 1.0.37.0.
-        CHECK(rva((void*)f.getLocalPlayer) == 0x90DB30);
-        CHECK(rva((void*)f.getMaxHealth) == 0x959030);
-        CHECK(rva((void*)f.getHealth) == 0x959070);
-        CHECK(rva((void*)f.setHealth) == 0x9590A0);
-        CHECK(rva((void*)f.createJob) == 0x4F4A00);
-        CHECK(rva((void*)f.submitJob) == 0x218670);
-        CHECK(rva((void*)f.removeItem) == 0x11FC620);
-        CHECK(rva(f.jobQueue) == 0x26AE840);
-        CHECK(rva((void*)f.kill) == 0x94C0A0);    // jmp target of Entity_ExportedKill
-        CHECK(rva((void*)f.isDead) == 0x9598A0);
+        CHECK(rva((void*)f.getLocalPlayer) == k->player);
+        CHECK(rva((void*)f.getMaxHealth) == k->maxHealth);
+        CHECK(rva((void*)f.getHealth) == k->health);
+        CHECK(rva((void*)f.setHealth) == k->setHealth);
+        CHECK(rva((void*)f.createJob) == k->createJob);
+        CHECK(rva((void*)f.submitJob) == k->submitJob);
+        CHECK(rva((void*)f.removeItem) == k->removeItem);
+        CHECK(rva(f.jobQueue) == k->queue);
+        CHECK(rva((void*)f.kill) == k->kill);  // jmp target of Entity_ExportedKill
+        CHECK(rva((void*)f.isDead) == k->isDead);
     }
     FreeLibrary(h);
 }
@@ -518,16 +556,21 @@ TEST(fallback_searches_find_the_same_functions_on_the_real_exe) {
     }
     auto* base = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(h) & ~(uintptr_t)3);
     auto rva = [&](const void* p) { return p ? (uintptr_t)p - (uintptr_t)base : 0; };
+    // Expected: what the exact patterns find (checked against the table above).
+    NativeFns exact;
+    std::vector<std::wstring> log;
+    CHECK(ResolveNativeFns(base, &exact, &log));
+    log.clear();
 
     // Export names only (health functions).
     NativeFns byName;
-    std::vector<std::wstring> log;
     ResolveNativeFns(base, &byName, &log, {false, true, false});
     for (auto& l : log) std::printf("    name: %ls\n", l.c_str());
     log.clear();
-    CHECK(rva((void*)byName.getMaxHealth) == 0x959030);
-    CHECK(rva((void*)byName.getHealth) == 0x959070);
-    CHECK(rva((void*)byName.setHealth) == 0x9590A0);
+    CHECK(byName.getMaxHealth == exact.getMaxHealth);
+    CHECK(byName.getHealth == exact.getHealth);
+    CHECK(byName.setHealth == exact.setHealth);
+    CHECK(byName.isDead == exact.isDead);
 
     // Short shape-checked patterns only.
     NativeFns relaxed;
@@ -535,18 +578,22 @@ TEST(fallback_searches_find_the_same_functions_on_the_real_exe) {
     for (auto& l : log) std::printf("    short: %ls\n", l.c_str());
     log.clear();
     CHECK(ok);
-    CHECK(rva((void*)relaxed.getLocalPlayer) == 0x90DB30);
-    CHECK(rva((void*)relaxed.getMaxHealth) == 0x959030);
-    CHECK(rva((void*)relaxed.getHealth) == 0x959070);
-    CHECK(rva((void*)relaxed.setHealth) == 0x9590A0);
-    CHECK(rva(relaxed.jobQueue) == 0 || rva(relaxed.jobQueue) == 0x26AE840);
+    CHECK(relaxed.getLocalPlayer == exact.getLocalPlayer);
+    CHECK(relaxed.getMaxHealth == exact.getMaxHealth);
+    CHECK(relaxed.getHealth == exact.getHealth);
+    CHECK(relaxed.setHealth == exact.setHealth);
+    CHECK(relaxed.jobQueue == nullptr || relaxed.jobQueue == exact.jobQueue);
+    CHECK(relaxed.submitJob == nullptr || relaxed.submitJob == exact.submitJob);
+    CHECK(relaxed.kill == nullptr || relaxed.kill == exact.kill);
+    CHECK(rva((void*)relaxed.getHealth) != 0);
     // RemoveItem and CreateJob have no safe short pattern: optional, left empty.
     CHECK(relaxed.removeItem == nullptr && relaxed.createJob == nullptr);
 
     // Names and short patterns together (what a different game version gets).
     NativeFns other;
     CHECK(ResolveNativeFns(base, &other, &log, {false, true, true}));
-    CHECK(rva((void*)other.getLocalPlayer) == 0x90DB30 && rva((void*)other.setHealth) == 0x9590A0);
+    CHECK(other.getLocalPlayer == exact.getLocalPlayer && other.setHealth == exact.setHealth);
+    CHECK(other.isDead == exact.isDead);
     FreeLibrary(h);
 }
 

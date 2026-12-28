@@ -73,7 +73,7 @@ struct TargetDef {
     std::vector<PatternDef> relaxed;  // tried last (other versions): short, shape-checked
 };
 
-// Game functions (HFW PC; exact patterns verified on 1.0.37.0). Wildcards
+// Game functions (HFW PC; exact patterns verified on 1.0.37.0 and 1.5.80.0). Wildcards
 // cover relocations and displacements that differ between builds.
 const std::vector<TargetDef>& Targets() {
     static const std::vector<TargetDef> targets = {

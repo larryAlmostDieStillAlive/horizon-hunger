@@ -102,10 +102,11 @@ bytes when it starts:
 - Hunger pauses while no character is loaded (main menu, loading screens), and
   waits `[Hunger] StartDelaySeconds` (15 s) of play after a load before it drops.
 
-The exact byte patterns were verified on game version **1.0.37.0**. For other
+The exact byte patterns were verified on game versions **1.0.37.0** and **1.5.80.0**
+(Patch 1.5, the final update). For other
 versions each function has fallbacks, tried in order:
 
-1. the exact pattern of 1.0.37.0;
+1. the exact pattern (the same one matches 1.0.37.0 and 1.5.80.0);
 2. the **script export name** the game registers next to the function
    (`Entity_ExportedGetHealth`, ...): names survive recompiles;
 3. a **short pattern**, accepted only when the function's first bytes have the
@@ -185,8 +186,10 @@ Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
   the mod starts on its own thread.
 - **Saves:** a folder watcher records hunger whenever a `*.dat` save is written.
   File API hooks (MinHook) detect when the game reads most of a save, which
-  means it is loading that save. Reading only part of a file, as the save list
-  does, is ignored. Each record is checked against the save's write time, so a
+  means it is loading that save. Game 1.5 reads a save in 256 KB pieces, one
+  open each; pieces read within 2 s of each other add up, and 90% of the file
+  counts as a load. Reading only part of a file, as the save list does
+  (~96 KB per file), is ignored. Each record is checked against the save's write time, so a
   save rewritten without the mod falls back to `StartHunger`.
 - **HUD:** Direct2D draws into a click-through layered window that sits above
   the game window. It does not hook the swap chain, so it does not conflict
@@ -203,7 +206,7 @@ Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
   little. Set `FeedOnGameMeatUse = false` if you mind.
 - There is no eating animation yet.
 - Medicine needs automatic game access (the pointer fallback only knows meat).
-- Item IDs are verified for game version 1.0.37.0. Metal Shards as a cure has
+- Item IDs were checked on game version 1.0.37.0. Metal Shards as a cure has
   not been tested in game yet.
 
 ## Building

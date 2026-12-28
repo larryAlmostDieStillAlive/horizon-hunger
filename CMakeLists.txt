@@ -67,7 +67,7 @@ target_link_libraries(save_monitor_tests PRIVATE hunger_game)
 # Native backend: job logic against fake engine structures, and signature
 # resolution against the real game exe when it is next to the repo (else skipped).
 add_executable(native_tests tests/native_tests.cpp)
-target_link_libraries(native_tests PRIVATE hunger_game)
+target_link_libraries(native_tests PRIVATE hunger_game version)
 # Default: the repo sits in the game folder. Otherwise set the HFW_EXE
 # environment variable (or -DHFW_EXE=...) to the game's exe.
 if(DEFINED ENV{HFW_EXE})

@@ -24,7 +24,7 @@
 namespace hunger {
 namespace {
 
-constexpr wchar_t kVersion[] = L"1.4.0";
+constexpr wchar_t kVersion[] = L"1.4.1";
 constexpr wchar_t kModName[] = L"Horizon Hunger";
 std::atomic<bool> g_stop{false};
 
