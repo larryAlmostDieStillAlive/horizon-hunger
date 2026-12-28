@@ -11,6 +11,7 @@
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/save_registry.h"
+#include "core/load_gate.h"
 #include "core/sickness.h"
 #include <memory>
 
@@ -24,7 +25,7 @@
 namespace hunger {
 namespace {
 
-constexpr wchar_t kVersion[] = L"1.4.1";
+constexpr wchar_t kVersion[] = L"1.4.2";
 constexpr wchar_t kModName[] = L"Horizon Hunger";
 std::atomic<bool> g_stop{false};
 
@@ -211,8 +212,12 @@ private:
             maxHp = registry_.ObservedMaxHealth();
         }
         bool inGame = access_->InGame();
+        if (inGame != lastInGame_) {
+            Log(inGame ? L"Player present" : L"Player gone (menu or loading screen)");
+            lastInGame_ = inGame;
+        }
 
-        HandleSaveEvents();
+        HandleSaveEvents(inGame);
 
         bool settled = decayGate_.Update(inGame, dt, cfg_.startDelaySeconds);
         bool active = settled && (focused || !cfg_.decayOnlyWhenFocused) && !awaitingRespawn_;
@@ -248,9 +253,14 @@ private:
         Publish(focused, inGame, hp, maxHp, debuffs);
     }
 
-    void HandleSaveEvents() {
+    void HandleSaveEvents(bool inGame) {
+        // Without health access nothing tells menus from gameplay (pointer mode, not set up).
+        bool canTell = access_->HealthSupported();
         for (const SaveEvent& ev : monitor_.Drain()) {
-            if (ev.kind == SaveEvent::Kind::Written) {
+            if (ev.kind == SaveEvent::Kind::Loaded) {
+                loadGate_.OnFullRead(ev, time_, inGame, canTell);
+                if (canTell && inGame) Log(L"Save %s read while playing: load menu preview, applied only if a loading screen follows", ev.name.c_str());
+            } else {
                 double value = std::min(100.0, model_.Value() + model_.Pending());  // queued food counts as eaten
                 SaveRegistry::State state;
                 state.hunger = value;
@@ -263,26 +273,30 @@ private:
                 lastSaveInfo_ = L"saved " + ev.name + L" <- " + std::to_wstring((int)std::lround(value));
                 Log(L"Game saved %s: hunger %.1f, sickness %s %.1f stored", ev.name.c_str(), value,
                     state.disease.empty() ? L"none" : state.disease.c_str(), state.sickness);
-            } else {
-                auto stored = registry_.LookupState(ev.name, ev.fileTime);
-                double value = stored ? stored->hunger : cfg_.startHunger;
-                if (awaitingRespawn_ && !diedOfSickness_) value = std::max(value, cfg_.respawnHunger);
-                model_.SetValue(value);
-                if (stored) sickness_.Set(stored->disease, stored->sickness);
-                else sickness_.Clear();
-                if (awaitingRespawn_ && diedOfSickness_ && sickness_.Sick())
-                    sickness_.Start(sickness_.DiseaseIndex(), std::min(sickness_.Value(), cfg_.sickness.respawnSickness));
-                diedOfSickness_ = false;
-                awaitingRespawn_ = false;
-                deathTimer_ = 0;
-                detector_.SuppressFor(10.0);  // inventory changes during loading are not cooking
-                decayGate_.Restart();         // the loading screen may already have a player
-                lastSaveInfo_ = L"loaded " + ev.name + L" -> " + std::to_wstring((int)std::lround(value)) +
-                                (stored ? L"" : L" (no record)");
-                Log(L"Game loaded %s: hunger %.1f %s", ev.name.c_str(), value,
-                    stored ? L"(restored)" : L"(no record for this save, using StartHunger)");
             }
         }
+        if (auto load = loadGate_.Update(time_, inGame)) ApplyLoad(*load);
+    }
+
+    // A save that really was loaded: bring back its hunger and sickness.
+    void ApplyLoad(const SaveEvent& ev) {
+        auto stored = registry_.LookupState(ev.name, ev.fileTime);
+        double value = stored ? stored->hunger : cfg_.startHunger;
+        if (awaitingRespawn_ && !diedOfSickness_) value = std::max(value, cfg_.respawnHunger);
+        model_.SetValue(value);
+        if (stored) sickness_.Set(stored->disease, stored->sickness);
+        else sickness_.Clear();
+        if (awaitingRespawn_ && diedOfSickness_ && sickness_.Sick())
+            sickness_.Start(sickness_.DiseaseIndex(), std::min(sickness_.Value(), cfg_.sickness.respawnSickness));
+        diedOfSickness_ = false;
+        awaitingRespawn_ = false;
+        deathTimer_ = 0;
+        detector_.SuppressFor(10.0);  // inventory changes during loading are not cooking
+        decayGate_.Restart();         // the loading screen may already have a player
+        lastSaveInfo_ = L"loaded " + ev.name + L" -> " + std::to_wstring((int)std::lround(value)) +
+                        (stored ? L"" : L" (no record)");
+        Log(L"Game loaded %s: hunger %.1f %s", ev.name.c_str(), value,
+            stored ? L"(restored)" : L"(no record for this save, using StartHunger)");
     }
 
     void HandleCrafting(double dt, bool focused) {
@@ -528,6 +542,8 @@ private:
     SaveRegistry registry_;
     HungerModel model_;
     SicknessModel sickness_;
+    LoadGate<SaveEvent> loadGate_;  // which full save read is a real load (see load_gate.h)
+    bool lastInGame_ = false;
     RationCrafter crafter_;
     std::vector<CraftOption> options_;   // what the craft key can make right now
     bool diedOfSickness_ = false;

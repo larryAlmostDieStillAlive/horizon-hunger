@@ -6,6 +6,7 @@
 #include "core/config.h"
 #include "core/crafting.h"
 #include "core/hunger.h"
+#include "core/load_gate.h"
 #include "core/save_registry.h"
 #include "core/sickness.h"
 #include "core/signature.h"
@@ -18,10 +19,11 @@ using namespace hunger;
 
 // ---------- config ----------
 
-TEST(config_defaults_take_five_hours_to_empty) {
+TEST(config_defaults_drain_one_block_every_40_minutes) {
     Config c = ParseConfig(L"", nullptr);
-    CHECK_NEAR(c.secondsToEmpty, 18000.0, 1e-9);
-    CHECK_NEAR(DecayPerSecond(c) * 5 * 3600, 100.0, 1e-6);
+    CHECK_NEAR(c.secondsToEmpty, 24000.0, 1e-9);
+    CHECK(c.hud.blocks == 10);
+    CHECK_NEAR(DecayPerSecond(c) * 40 * 60, 100.0 / c.hud.blocks, 1e-6);  // one block per 40 min
 }
 
 TEST(config_seconds_to_empty_and_legacy_hours) {
@@ -104,7 +106,7 @@ TEST(config_reads_values_case_insensitive_with_comments) {
 TEST(config_invalid_value_warns_and_keeps_default) {
     std::vector<std::wstring> w;
     Config c = ParseConfig(L"[Hunger]\nSecondsToEmpty=lots\n", &w);
-    CHECK_NEAR(c.secondsToEmpty, 18000.0, 1e-9);
+    CHECK_NEAR(c.secondsToEmpty, 24000.0, 1e-9);
     CHECK(w.size() == 1);
 }
 
@@ -201,6 +203,7 @@ TEST(shipped_ini_parses_cleanly_and_matches_defaults) {
 
 TEST(decays_only_while_active) {
     Config c;
+    c.secondsToEmpty = 5 * 3600;
     HungerModel m(c);
     m.Tick(3600, false);
     CHECK_NEAR(m.Value(), 100.0, 1e-9);
@@ -649,6 +652,64 @@ TEST(save_registry_keeps_sickness_per_save) {
     auto s2 = r.LookupState(L"save2.dat", 2000);
     CHECK(s2 && s2->disease.empty() && s2->sickness == 0);
     DeleteFileW(path.c_str());
+}
+
+// ---------- which full save read is a real load ----------
+
+TEST(load_menu_previews_while_playing_change_nothing) {
+    LoadGate<std::wstring> g;
+    double t = 0;
+    CHECK(!g.Update(t, true));
+    // Browsing the load menu in game: every highlighted save is read whole.
+    g.OnFullRead(L"courtesysave0.dat", t += 1, true, true);
+    g.OnFullRead(L"manualsave2.dat", t += 1, true, true);
+    CHECK(!g.Update(t, true));
+    // Back to playing: nothing is ever applied.
+    for (int i = 0; i < 100; ++i) CHECK(!g.Update(t += 1, true));
+    // A death much later is not a load of what was browsed.
+    CHECK(!g.Update(t += 1, false));
+    CHECK(!g.Update(t += 5, true));
+}
+
+TEST(loading_a_save_from_the_game_applies_the_last_highlighted_one) {
+    LoadGate<std::wstring> g;
+    double t = 0;
+    g.Update(t, true);
+    g.OnFullRead(L"courtesysave0.dat", t += 1, true, true);
+    g.OnFullRead(L"manualsave2.dat", t += 1, true, true);  // highlighted, then chosen
+    CHECK(!g.Update(t += 3, false));                       // loading screen
+    CHECK(!g.Update(t += 10, false));
+    auto load = g.Update(t += 1, true);                     // back in the game
+    CHECK(load && *load == L"manualsave2.dat");
+    CHECK(!g.Update(t += 1, true));                         // only once
+}
+
+TEST(loading_from_the_main_menu_applies_the_last_read_save) {
+    LoadGate<std::wstring> g;
+    double t = 0;
+    CHECK(!g.Update(t, false));  // main menu: no player
+    g.OnFullRead(L"autosave0.dat", t += 1, false, true);
+    g.OnFullRead(L"quicksave1.dat", t += 1, false, true);
+    CHECK(!g.Update(t += 20, false));
+    auto load = g.Update(t += 1, true);
+    CHECK(load && *load == L"quicksave1.dat");
+}
+
+TEST(old_preview_does_not_arm_a_later_loading_screen) {
+    LoadGate<std::wstring> g;
+    double t = 0;
+    g.Update(t, true);
+    g.OnFullRead(L"manualsave2.dat", t += 1, true, true);
+    t += LoadGate<std::wstring>::kArmWindowSeconds + 1;
+    CHECK(!g.Update(t, false));
+    CHECK(!g.Update(t += 1, true));
+}
+
+TEST(without_a_way_to_tell_menus_every_full_read_applies_at_once) {
+    LoadGate<std::wstring> g;
+    g.OnFullRead(L"quicksave0.dat", 1, true, false);
+    auto load = g.Update(1, true);
+    CHECK(load && *load == L"quicksave0.dat");
 }
 
 int main() {

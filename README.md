@@ -1,7 +1,7 @@
 # Horizon Hunger — survival hunger and sickness for Horizon Forbidden West (PC)
 
-A hunger bar for Aloy. It drains slowly while you play (5 hours from full to
-empty by default), you craft rations from the food in your inventory to refill
+A hunger bar for Aloy. It drains slowly while you play (one block every 40
+minutes by default, 6 h 40 min from full to empty), you craft rations from the food in your inventory to refill
 it, hunger makes you weaker, and an empty bar kills you. Now and then Aloy also
 catches one of 148 diseases: a second bar fills up until you cure it with the
 right machine part, or it kills her. Both bars are stored per save.
@@ -166,8 +166,8 @@ Steam Input. Tap and hold work exactly like the key.
 The HUD shows the selected ration and its controls as key / button glyphs under
 the bar (`[Hud] ShowControls`, on by default); it fades with the rest of the HUD.
 
-Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
-`HoursToEmpty` still work.
+Hunger duration is `[Hunger] SecondsToEmpty` (24000 = 6 h 40 min, one block every
+40 min). Old ini files with `HoursToEmpty` still work.
 
 ## Files in the game folder
 
@@ -189,7 +189,10 @@ Hunger duration is `[Hunger] SecondsToEmpty` (18000 = 5 h). Old ini files with
   means it is loading that save. Game 1.5 reads a save in 256 KB pieces, one
   open each; pieces read within 2 s of each other add up, and 90% of the file
   counts as a load. Reading only part of a file, as the save list does
-  (~96 KB per file), is ignored. Each record is checked against the save's write time, so a
+  (~96 KB per file), is ignored. Game 1.5 also reads a whole save each time it is
+  highlighted in the load menu, even while you play: such a read is applied only
+  when a loading screen follows (the player disappears and comes back), and the
+  last highlighted save wins. Each record is checked against the save's write time, so a
   save rewritten without the mod falls back to `StartHunger`.
 - **HUD:** Direct2D draws into a click-through layered window that sits above
   the game window. It does not hook the swap chain, so it does not conflict
