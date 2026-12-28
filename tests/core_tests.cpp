@@ -135,16 +135,16 @@ TEST(sickness_cramps_on_onset_on_every_color_change_and_more_often_when_worse) {
     CHECK(!s2.Update(1.0, true, 75, 0, off));
 }
 
-TEST(cramp_plays_the_head_grab_reaction_by_default) {
+TEST(cramp_head_grab_reaction_is_experimental_and_off) {
     Config d = ParseConfig(L"", nullptr);
     const uint8_t series[16] = {0x57, 0xA8, 0xE8, 0x1D, 0xD4, 0x97, 0x40, 0x9A,
                                 0x9B, 0x86, 0x20, 0x83, 0x0F, 0x97, 0xC9, 0x5A};
     const uint8_t damage[16] = {0x0F, 0x21, 0x3D, 0x75, 0x6F, 0xFA, 0x4E, 0x65,
                                 0x94, 0xCA, 0xC5, 0x38, 0xB6, 0x6F, 0xF6, 0xB8};
-    CHECK(d.cramps.reaction && std::memcmp(d.cramps.reactionSeries.data(), series, 16) == 0);
+    CHECK(!d.cramps.reaction && std::memcmp(d.cramps.reactionSeries.data(), series, 16) == 0);
     CHECK(std::memcmp(d.cramps.reactionDamageType.data(), damage, 16) == 0);
-    Config c = ParseConfig(L"[Cramps]\nReaction=false\nReactionSeries=11111111-2222-3333-4444-555555555555\n", nullptr);
-    CHECK(!c.cramps.reaction && c.cramps.reactionSeries[0] == 0x11);
+    Config c = ParseConfig(L"[Cramps]\nReaction=true\nReactionSeries=11111111-2222-3333-4444-555555555555\n", nullptr);
+    CHECK(c.cramps.reaction && c.cramps.reactionSeries[0] == 0x11);
 }
 
 TEST(cramp_pain_voice_is_aloys_own_line_by_default) {

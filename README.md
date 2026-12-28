@@ -23,8 +23,7 @@ right machine part, or it kills her. Both bars are stored per save.
   the sickness bar turns purple or red, and when hunger reaches its last 3
   blocks, then every few minutes (more often the worse it gets, always with a
   pause between cramps). A cramp stands her up if she is crouching, so it
-  breaks stealth: Aloy grabs her head (the game's own reaction to a machine's
-  scream) and groans with her own in-game pain line. Everything is
+  breaks stealth, and Aloy groans with her own in-game pain line. Everything is
   in `[Cramps]`.
 - **Hunger and sickness weaken Aloy:** each debuff tier also makes hits hurt more
   (x1.10 / x1.25 / x1.5) and caps her Concentration (85% / 65% / 40%):

@@ -120,8 +120,9 @@ struct SicknessConfig {
 struct CrampConfig {
     bool enabled = true;
     // The cramp animation: a hit reaction series of Aloy's own (the head grab she does
-    // when a machine screams), played by its id. Falls back to the flinch.
-    bool reaction = true;
+    // when a machine screams), played by its id. Experimental: off, the game rejected it
+    // when replayed this way (1.5.80.0). Off = the pain flinch.
+    bool reaction = false;
     std::array<uint8_t, 16> reactionSeries = {0x57, 0xA8, 0xE8, 0x1D, 0xD4, 0x97, 0x40, 0x9A,
                                               0x9B, 0x86, 0x20, 0x83, 0x0F, 0x97, 0xC9, 0x5A};
     std::array<uint8_t, 16> reactionDamageType = {0x0F, 0x21, 0x3D, 0x75, 0x6F, 0xFA, 0x4E, 0x65,
