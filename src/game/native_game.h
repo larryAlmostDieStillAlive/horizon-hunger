@@ -49,6 +49,13 @@ struct NativeFns {
     // Entity::Kill(entity, instigator or nullptr, damage info or nullptr = the entity's default). Optional.
     void (*kill)(void* entity, void* instigator, void* damageInfo) = nullptr;
     bool (*isDead)(void* entity) = nullptr;  // optional
+    // Crafting stance (optional). HumanoidComponent_sExportedSetStance(humanoid, EStance) and
+    // HumanoidComponent_sExportedIsCrouching(entity); the humanoid component is found like
+    // IsCrouching does: findComponent(entity + 0xA0, humanoidRtti).
+    void (*setStance)(void* humanoid, int stance) = nullptr;
+    bool (*isCrouching)(void* entity) = nullptr;
+    void* (*findComponent)(void* container, const void* rtti) = nullptr;
+    const void* humanoidRtti = nullptr;
     double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
@@ -79,6 +86,7 @@ struct JobRequest {
     uint8_t meatIds[kMaxNativeMeats][16] = {};
     uint32_t remove[kMaxNativeMeats] = {};
     bool showMessage = true;
+    int stance = -1;              // EStance to set (0 standing, 1 crouching), -1 = leave it
 };
 
 struct JobResult {
@@ -91,6 +99,9 @@ struct JobResult {
     bool dead = false;            // from the game's IsDead, when found
     bool killed = false;          // Kill was called by this job
     float health = 0, maxHealth = 0;
+    bool stanceKnown = false;     // IsCrouching was read
+    bool crouching = false;
+    bool stanceSet = false;       // the requested stance was applied
     int counts[kMaxNativeMeats] = {};
     uint32_t removed[kMaxNativeMeats] = {};
 };
@@ -124,6 +135,9 @@ public:
     std::wstring MeatName(int index) const override { return cfg_.meatItems[index].name; }
     std::wstring Status() const override;
 
+    std::optional<bool> Crouching() override;
+    void RequestStance(int stance) override { queuedStance_ = stance; }
+
     int MeatTypes() const override { return (int)cfg_.meatItems.size(); }
     std::optional<int> Count(int index) override;
     bool SetCount(int index, int value) override;
@@ -148,6 +162,8 @@ private:
     DebuffState debuffs_;
     double floor_ = 0.05, maxHint_ = 0;
     float queuedLowerHealth_ = -1.0f;
+    int queuedStance_ = -1;
+    bool loggedStance_ = false;
     uint32_t queuedRemove_[kMaxNativeMeats] = {};
     uint32_t inFlightRemove_[kMaxNativeMeats] = {};
     bool warnedStuck_ = false, warnedFault_ = false, warnedNoInventory_ = false, loggedPlayer_ = false;

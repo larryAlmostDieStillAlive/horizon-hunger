@@ -31,6 +31,10 @@ public:
     virtual bool MeatSupported() const = 0;
     virtual std::wstring MeatName(int index) const = 0;
     virtual std::wstring Status() const = 0;   // one line for the debug panel
+
+    // Crafting animation. nullopt: the stance cannot be read in this backend or build.
+    virtual std::optional<bool> Crouching() { return std::nullopt; }
+    virtual void RequestStance(int /*stance: 0 standing, 1 crouching*/) {}
 };
 
 }  // namespace hunger

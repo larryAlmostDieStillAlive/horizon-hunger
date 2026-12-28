@@ -4,6 +4,7 @@
 #include <map>
 
 #include "core/config.h"
+#include "core/craft_pose.h"
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/load_gate.h"
@@ -362,6 +363,23 @@ TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
     CHECK(e.consumed.size() == 2 && e.consumed[0] == 1 && e.consumed[1] == 2);
     // Holding on does not craft again until the key is released.
     CHECK(Hold(cr, inv, 5.0).result == CraftResult::None);
+}
+
+TEST(aloy_crouches_while_crafting_and_stands_up_after) {
+    CHECK(ParseConfig(L"", nullptr).crouchWhileCrafting);
+    CHECK(!ParseConfig(L"[Crafting]\nCrouchWhileCrafting=false\n", nullptr).crouchWhileCrafting);
+    CraftPose p;
+    CHECK(p.Update(false, true, false) == kStanceNone);       // not crafting
+    CHECK(p.Update(true, true, false) == kStanceCrouch);      // hold starts: crouch
+    CHECK(p.Update(true, true, true) == kStanceNone);         // once
+    CHECK(p.Update(false, true, true) == kStanceStand);       // crafted or cancelled: stand up
+    CHECK(p.Update(false, true, false) == kStanceNone);
+    CHECK(p.Update(true, true, true) == kStanceNone);         // already crouching: leave her
+    CHECK(p.Update(false, true, true) == kStanceNone);        // and do not stand her up
+    CHECK(p.Update(true, false, false) == kStanceNone);       // CrouchWhileCrafting = false
+    CHECK(p.Update(false, false, false) == kStanceNone);
+    CHECK(p.Update(true, true, std::nullopt) == kStanceNone); // stance unknown (functions not found)
+    CHECK(p.Update(false, true, std::nullopt) == kStanceNone);
 }
 
 TEST(release_before_done_cancels_and_keeps_meat) {

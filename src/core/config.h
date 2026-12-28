@@ -150,6 +150,7 @@ struct Config {
     double gameMeatUseRestorePerMeat = 15.0;
     int maxDetectedMeatPerEvent = 10;
     double costCoefficient = 1.0;   // every food and medicine cost x this, rounded, at least 1
+    bool crouchWhileCrafting = true; // crafting animation: Aloy crouches while the key is held
     // [RecipeLow] [RecipeMid] [RecipeHigh]
     std::vector<RecipeConfig> recipes = {
         {L"Small Ration", true, 1, 15.0},

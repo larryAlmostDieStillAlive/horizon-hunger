@@ -11,6 +11,7 @@
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/save_registry.h"
+#include "core/craft_pose.h"
 #include "core/load_gate.h"
 #include "core/sickness.h"
 #include <memory>
@@ -347,6 +348,12 @@ private:
             case CraftResult::None: break;
         }
         if (crafter_.Crafting()) recipeTimer_ = std::max(recipeTimer_, 1.0);
+        // Crafting animation: crouch while the craft is held, stand up after.
+        int stance = pose_.Update(crafter_.Crafting(), cfg_.crouchWhileCrafting, access_->Crouching());
+        if (stance != kStanceNone) {
+            access_->RequestStance(stance);
+            Log(stance == kStanceCrouch ? L"Crafting: Aloy crouches" : L"Crafting: Aloy stands up");
+        }
     }
 
     // Native backend reading the full item list (food + cures).
@@ -555,6 +562,7 @@ private:
     bool diedOfSickness_ = false;
     MeatUseDetector detector_;
     DecayGate decayGate_;
+    CraftPose pose_;
     std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;

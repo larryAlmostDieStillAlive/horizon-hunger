@@ -200,9 +200,54 @@ JobRequest MeatRequest() {
     return r;
 }
 
+// Stance: the humanoid component is looked up in the entity's component
+// container (entity + 0xA0) by its RTTI, like HumanoidComponent_sExportedIsCrouching does.
+Blob<0x40> g_humanoidRtti, g_humanoid;
+bool g_crouching = false;
+std::vector<std::pair<void*, int>> g_stanceCalls;
+void* FakeFindComponent(void* container, const void* rtti) {
+    CHECK(container == g_world->entity.b + hfw::kEntityComponentCount);
+    return rtti == g_humanoidRtti.b ? g_humanoid.b : nullptr;
+}
+void FakeSetStance(void* humanoid, int stance) { g_stanceCalls.push_back({humanoid, stance}); }
+bool FakeIsCrouching(void* entity) {
+    CHECK(entity == g_world->entity.b);
+    return g_crouching;
+}
+NativeFns StanceFns() {
+    NativeFns f = FakeFns();
+    f.findComponent = &FakeFindComponent;
+    f.humanoidRtti = g_humanoidRtti.b;
+    f.setStance = &FakeSetStance;
+    f.isCrouching = &FakeIsCrouching;
+    return f;
+}
+
 }  // namespace
 
 // ---------- 1. job body ----------
+
+TEST(job_sets_the_stance_on_the_players_humanoid_component) {
+    FakeWorld w;
+    g_world = &w;
+    g_stanceCalls.clear();
+    g_crouching = false;
+    JobResult res;
+    JobRequest req = MeatRequest();
+    RunGameJob(StanceFns(), req, &res);  // no request: only reads
+    CHECK(res.stanceKnown && !res.crouching && g_stanceCalls.empty());
+    req.stance = 1;  // EStance::CROUCHING
+    g_crouching = true;
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(!res.faulted && res.stanceSet && res.crouching);
+    CHECK(g_stanceCalls.size() == 1 && g_stanceCalls[0].first == g_humanoid.b && g_stanceCalls[0].second == 1);
+    NativeFns missing = StanceFns();
+    missing.humanoidRtti = &w;  // no such component: nothing is called
+    RunGameJob(missing, req, &res);
+    CHECK(!res.faulted && !res.stanceSet && g_stanceCalls.size() == 1);
+    RunGameJob(FakeFns(), req, &res);  // functions not found in this game build
+    CHECK(!res.faulted && !res.stanceSet && !res.stanceKnown && res.counts[0] == 7);
+}
 
 TEST(job_reads_health_and_meat_counts_from_player_inventory) {
     FakeWorld w;
@@ -486,10 +531,14 @@ namespace {
 struct KnownRvas {
     const wchar_t* version;
     uintptr_t player, maxHealth, health, setHealth, createJob, submitJob, removeItem, queue, kill, isDead;
+    // Crafting stance (0 = not checked for this version).
+    uintptr_t setStance, isCrouching, findComponent, humanoidRtti;
 };
 const KnownRvas kKnown[] = {
-    {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0},
-    {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220},
+    {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0,
+     0, 0, 0, 0},
+    {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220,
+     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440},
 };
 
 std::wstring ExeVersion(const wchar_t* path) {
@@ -542,6 +591,12 @@ TEST(signatures_resolve_on_the_real_game_exe) {
         CHECK(rva(f.jobQueue) == k->queue);
         CHECK(rva((void*)f.kill) == k->kill);  // jmp target of Entity_ExportedKill
         CHECK(rva((void*)f.isDead) == k->isDead);
+        if (k->setStance) {  // jmp target of HumanoidComponent_sExportedSetStance
+            CHECK(rva((void*)f.setStance) == k->setStance);
+            CHECK(rva((void*)f.isCrouching) == k->isCrouching);
+            CHECK(rva((void*)f.findComponent) == k->findComponent);
+            CHECK(rva(f.humanoidRtti) == k->humanoidRtti);
+        }
     }
     FreeLibrary(h);
 }

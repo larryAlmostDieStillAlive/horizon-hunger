@@ -118,11 +118,24 @@ const std::vector<TargetDef>& Targets() {
         {"Entity_ExportedIsDead", &LooksLikeIsDead, "Entity_ExportedIsDead",
          {{"48 85 C9 74 0C 8B 81 ? ? ? ? C1 E8 08 24 01 C3 B0 01 C3", Pick::Unique, Start::AtHit}},
          {}},
+        // Crafting stance (verified on 1.5.80.0). SetStance(humanoid, EStance) posts the
+        // stance change to the entity; IsCrouching(entity) also gives the component lookup.
+        {"HumanoidComponent_sExportedSetStance", &AnyShape, nullptr,
+         {{"48 85 C9 0F 84 ? ? ? ? 53 48 83 EC 40 48 8B D9 C6 44 24 28 00 48 8B 49 70 48 8D 05 ? ? ? ? "
+           "48 89 44 24 20 89 54 24 30 C6 44 24 34 00",
+           Pick::Unique, Start::AtHit}},
+         {}},
+        {"HumanoidComponent_sExportedIsCrouching", &AnyShape, nullptr,
+         {{"48 83 EC 28 48 85 C9 74 ? 48 81 C1 A0 00 00 00 48 8D 15 ? ? ? ? E8 ? ? ? ? 48 85 C0 74 ? "
+           "48 8B 88 A8 01 00 00 48 85 C9 74 ? 48 8B 01 FF 90 C8 01 00 00",
+           Pick::Unique, Start::AtHit}},
+         {}},
     };
     return targets;
 }
 enum TargetIndex {
-    kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead
+    kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead,
+    kSetStance, kIsCrouching
 };
 
 struct Image {
@@ -267,6 +280,18 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.removeItem = reinterpret_cast<decltype(f.removeItem)>(fn(kRemoveItem));
     f.kill = reinterpret_cast<decltype(f.kill)>(fn(kKill));
     f.isDead = reinterpret_cast<decltype(f.isDead)>(fn(kIsDead));
+    // IsCrouching: "add rcx,0A0h; lea rdx,[rip+HumanoidComponent RTTI]; call FindComponent" at +9.
+    if (const uint8_t* ic = found[kIsCrouching]; ic && found[kSetStance] &&
+        std::memcmp(ic + 0x10, "\x48\x8D\x15", 3) == 0 && ic[0x17] == 0xE8) {
+        const uint8_t* rtti = RipTarget(ic + 0x10, 3, 7);
+        const uint8_t* find = RipTarget(ic + 0x17, 1, 5);
+        if (img.InCode(find)) {
+            f.setStance = reinterpret_cast<decltype(f.setStance)>(fn(kSetStance));
+            f.isCrouching = reinterpret_cast<decltype(f.isCrouching)>(fn(kIsCrouching));
+            f.findComponent = reinterpret_cast<decltype(f.findComponent)>(const_cast<uint8_t*>(find));
+            f.humanoidRtti = rtti;
+        }
+    }
     // The job system is used only as a whole.
     if (found[kCreateJob] && found[kSubmitJob] && found[kJobQueue]) {
         f.createJob = reinterpret_cast<decltype(f.createJob)>(fn(kCreateJob));
@@ -282,6 +307,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     if (!f.createJob) note(L"native: game job system not found: running on the mod thread under the entity lock");
     if (!f.removeItem) note(L"native: RemoveItem not found: crafting lowers the item amount directly");
     if (!f.kill) note(L"native: Entity::Kill not found: starvation can only lower health (the game may keep 1 HP)");
+    if (!f.setStance) note(L"native: stance functions not found: Aloy does not crouch while crafting");
     return true;
 }
 
@@ -389,6 +415,19 @@ void RunLocked(const NativeFns& fns, void* entity, const JobRequest& req, JobRes
     EnterCriticalSection(lock);
     __try {
         ReadAndApply(fns, entity, req, res);
+        // Crafting stance, on the player's HumanoidComponent.
+        if (fns.isCrouching && fns.findComponent && fns.humanoidRtti) {
+            if (req.stance >= 0 && fns.setStance) {
+                void* humanoid = fns.findComponent(static_cast<uint8_t*>(entity) + hfw::kEntityComponentCount,
+                                                   fns.humanoidRtti);
+                if (humanoid) {
+                    fns.setStance(humanoid, req.stance);
+                    res->stanceSet = true;
+                }
+            }
+            res->crouching = fns.isCrouching(entity);
+            res->stanceKnown = true;
+        }
     } __finally {
         LeaveCriticalSection(lock);
     }
@@ -533,6 +572,10 @@ void NativeGame::Poll(double dt) {
                 Log(L"Native: player found but no Inventory component; meat unavailable");
                 warnedNoInventory_ = true;
             }
+            if (r.stanceSet && !loggedStance_) {
+                Log(L"Native: crafting stance applied (Aloy is %s)", r.crouching ? L"crouching" : L"standing");
+                loggedStance_ = true;
+            }
             if (r.playerPresent && !r.faulted && !loggedPlayer_) {
                 Log(L"Native: player found, health %.1f / %.1f", r.health, r.maxHealth);
                 loggedPlayer_ = true;
@@ -569,6 +612,7 @@ void NativeGame::Submit() {
     JobRequest& req = ticket->request;
     req.seq = ++nextSeq_;
     req.lowerHealthTo = queuedLowerHealth_;
+    req.stance = queuedStance_;
     // Death by starvation: the game's Kill, at most once per 10 s (the mod keeps asking during the hold).
     if (queuedLowerHealth_ == 0.0f && killCooldown_ <= 0) {
         req.kill = true;
@@ -599,6 +643,7 @@ void NativeGame::Submit() {
         std::fill(std::begin(queuedRemove_), std::end(queuedRemove_), 0u);
         inFlightSeq_ = seq;
         queuedLowerHealth_ = -1.0f;
+        queuedStance_ = -1;
         sinceSubmit_ = 0;
         inFlightFor_ = 0;
         return;
@@ -618,6 +663,7 @@ void NativeGame::Submit() {
         if (maybeQueued) {  // its removals may still happen: do not send them twice
             std::fill(std::begin(queuedRemove_), std::end(queuedRemove_), 0u);
             queuedLowerHealth_ = -1.0f;
+            queuedStance_ = -1;
         }
         return;
     }
@@ -626,11 +672,17 @@ void NativeGame::Submit() {
     std::fill(std::begin(queuedRemove_), std::end(queuedRemove_), 0u);
     inFlightSeq_ = seq;
     queuedLowerHealth_ = -1.0f;
+    queuedStance_ = -1;
     sinceSubmit_ = 0;
     inFlightFor_ = 0;
 }
 
 bool NativeGame::InGame() const { return Fresh() && snapshot_.playerPresent; }
+
+std::optional<bool> NativeGame::Crouching() {
+    if (!InGame() || !snapshot_.stanceKnown) return std::nullopt;
+    return snapshot_.crouching;
+}
 
 std::optional<double> NativeGame::Health() {
     if (!InGame()) return std::nullopt;
