@@ -236,7 +236,7 @@ NativeFns StanceFns() {
 
 // ---------- 1. job body ----------
 
-TEST(job_sets_the_stance_on_the_players_humanoid_component) {
+TEST(job_sets_the_stance_on_the_player_entity) {
     FakeWorld w;
     g_world = &w;
     g_stanceCalls.clear();
@@ -249,11 +249,10 @@ TEST(job_sets_the_stance_on_the_players_humanoid_component) {
     g_crouching = true;
     RunGameJob(StanceFns(), req, &res);
     CHECK(!res.faulted && res.stanceSet && res.crouching);
-    CHECK(g_stanceCalls.size() == 1 && g_stanceCalls[0].first == g_humanoid.b && g_stanceCalls[0].second == 1);
+    // Regression (real game): SetStance takes the Entity (its lock at +0x298, message queue at
+    // +0x2C0), not the HumanoidComponent; given the component it faulted.
+    CHECK(g_stanceCalls.size() == 1 && g_stanceCalls[0].first == w.entity.b && g_stanceCalls[0].second == 1);
     NativeFns missing = StanceFns();
-    missing.humanoidRtti = &w;  // no such component: nothing is called
-    RunGameJob(missing, req, &res);
-    CHECK(!res.faulted && !res.stanceSet && g_stanceCalls.size() == 1);
     RunGameJob(FakeFns(), req, &res);  // functions not found in this game build
     CHECK(!res.faulted && !res.stanceSet && !res.stanceKnown && res.counts[0] == 7);
 }

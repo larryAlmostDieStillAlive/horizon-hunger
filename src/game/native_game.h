@@ -49,10 +49,10 @@ struct NativeFns {
     // Entity::Kill(entity, instigator or nullptr, damage info or nullptr = the entity's default). Optional.
     void (*kill)(void* entity, void* instigator, void* damageInfo) = nullptr;
     bool (*isDead)(void* entity) = nullptr;  // optional
-    // Crafting stance (optional). HumanoidComponent_sExportedSetStance(humanoid, EStance) and
-    // HumanoidComponent_sExportedIsCrouching(entity); the humanoid component is found like
-    // IsCrouching does: findComponent(entity + 0xA0, humanoidRtti).
-    void (*setStance)(void* humanoid, int stance) = nullptr;
+    // Crafting stance (optional). HumanoidComponent_sExportedSetStance(entity, EStance) and
+    // HumanoidComponent_sExportedIsCrouching(entity). findComponent/humanoidRtti come from
+    // IsCrouching's body and only confirm that match.
+    void (*setStance)(void* entity, int stance) = nullptr;
     bool (*isCrouching)(void* entity) = nullptr;
     void* (*findComponent)(void* container, const void* rtti) = nullptr;
     const void* humanoidRtti = nullptr;

@@ -420,18 +420,14 @@ void RunLocked(const NativeFns& fns, void* entity, const JobRequest& req, JobRes
     }
 }
 
-// Crafting stance, on the player's HumanoidComponent. Runs outside the entity lock:
-// SetStance takes and releases that lock itself, and inside ours it released it
-// once too often (0xC0000008) and the game crashed.
+// Crafting stance. SetStance takes the player's Entity (it uses the entity lock at
+// +0x298 and posts to the entity's message queue at +0x2C0) and takes that lock
+// itself, so it runs after the locked read, not inside it.
 void ApplyStance(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
-    if (!fns.isCrouching || !fns.findComponent || !fns.humanoidRtti) return;
-    if (req.stance >= 0 && fns.setStance) {
-        void* humanoid =
-            fns.findComponent(static_cast<uint8_t*>(entity) + hfw::kEntityComponentCount, fns.humanoidRtti);
-        if (humanoid) {
-            fns.setStance(humanoid, req.stance);
-            res->stanceSet = true;
-        }
+    if (!fns.isCrouching || !fns.setStance) return;
+    if (req.stance >= 0) {
+        fns.setStance(entity, req.stance);
+        res->stanceSet = true;
     }
     res->crouching = fns.isCrouching(entity);
     res->stanceKnown = true;
