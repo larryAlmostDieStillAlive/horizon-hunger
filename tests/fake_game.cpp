@@ -58,7 +58,7 @@ int wmain() {
     std::printf("%s winmm forwarding (timeGetTime)\n", forwarded ? "PASS" : "FAIL");
 
     float minHealth = 500.0f;
-    bool capped = false, dead = false;
+    bool capped = false, dead = false, heldAtOne = false;
     for (int i = 0; i < 250; ++i) {  // 25 s
         Sleep(100);
         if (i == 20) g_meat = 5;  // the game spends 2 meat (cooking)
@@ -71,6 +71,7 @@ int wmain() {
         float h = g_health;
         if (h < minHealth) minHealth = h;
         if (h < 499.0f && h > 1.0f) capped = true;
+        if (h > 0.0f && h <= 2.0f) heldAtOne = true;  // last block: held at 1 HP before death
         if (h <= 0.0f) { dead = true; break; }
         // Regenerate like the game would, so the cap has to keep working.
         if (h > 0.0f && h < 500.0f) g_health = h + 1.0f;
@@ -87,10 +88,11 @@ int wmain() {
 
     std::printf("%s unknown game build falls back to pointer mode\n", fellBack ? "PASS" : "FAIL");
     std::printf("%s health capped by hunger debuffs (min %.1f)\n", capped ? "PASS" : "FAIL", minHealth);
+    std::printf("%s last block held health at 1\n", heldAtOne ? "PASS" : "FAIL");
     std::printf("%s starvation set health to 0\n", dead && starvedLogged ? "PASS" : "FAIL");
     std::printf("%s game meat use detected\n", meatSeen ? "PASS" : "FAIL");
     std::printf("%s save recorded in state file\n", saved ? "PASS" : "FAIL");
-    bool ok = forwarded && fellBack && capped && dead && starvedLogged && meatSeen && saved;
+    bool ok = forwarded && fellBack && capped && heldAtOne && dead && starvedLogged && meatSeen && saved;
     std::fflush(stdout);
     ExitProcess(ok ? 0 : 1);  // never FreeLibrary: the mod thread is still running
 }

@@ -221,10 +221,10 @@ private:
         DebuffState debuffs = DebuffsFor(model_.Value(), cfg_);
         // Applied by the backend against the live health and real elapsed time
         // (native mode applies them on the game thread, between our reads).
-        // In the last HUD block the drain may take Aloy down to 1 HP; an empty bar kills.
-        double floor = cfg_.drainFloorFraction;
-        if (model_.Value() < LastBlockSize(cfg_) && maxHp > 0) floor = std::min(floor, 1.0 / maxHp);
-        access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, floor, maxHp);
+        access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, cfg_.drainFloorFraction, maxHp);
+        // Last HUD block: Aloy is held at 1 HP (what the game's SetHealth(0) does); an empty bar kills.
+        if (!model_.IsEmpty() && model_.Value() < LastBlockSize(cfg_) && !awaitingRespawn_ && hp && *hp > 1.0)
+            access_->LowerHealthTo(1.0);
         HandleDeath(hp, maxHp);
 
         // ---- timers ----
