@@ -58,6 +58,9 @@ struct NativeFns {
     const void* humanoidRtti = nullptr;
     // HitReactionComponent_sExportedFlinch(entity, float): Aloy's pain reaction (optional).
     void (*flinch)(void* entity, float strength) = nullptr;
+    // ContextualReactionComponent_sExportedSayContextualSpeech(entity, line, nullptr, nullptr):
+    // Aloy says a line of her own (optional).
+    void (*sayContextualSpeech)(void* entity, const void* line, void*, void*) = nullptr;
     double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
@@ -90,6 +93,7 @@ struct JobRequest {
     bool showMessage = true;
     int stance = -1;              // EStance to set (0 standing, 1 crouching), -1 = leave it
     float flinch = -1.0f;         // pain flinch strength, < 0 = none
+    const void* speech = nullptr; // a contextual speech resource for Aloy to say
 };
 
 struct JobResult {
@@ -106,6 +110,7 @@ struct JobResult {
     bool crouching = false;
     bool stanceSet = false;       // the requested stance was applied
     bool flinched = false;
+    bool spoke = false;
     int counts[kMaxNativeMeats] = {};
     uint32_t removed[kMaxNativeMeats] = {};
 };
@@ -113,6 +118,13 @@ struct JobResult {
 // The work done on a game job thread: read the player, apply requests.
 // Guarded with SEH: a bad pointer reports faulted=true instead of crashing.
 void RunGameJob(const NativeFns& fns, const JobRequest& request, JobResult* result);
+
+// A loaded game resource by its GGUUID: an object whose first field is a vtable inside
+// the game image and whose next 16 bytes are the id. Scans the process's private
+// read-write memory (seconds: call it off the game thread). nullptr if none.
+const void* FindGameResource(const uint8_t id[16], const uint8_t* image, size_t imageSize);
+// Whether p still is that resource (it may be unloaded later).
+bool IsGameResource(const void* p, const uint8_t id[16], const uint8_t* image, size_t imageSize);
 
 struct NativeChannel;
 
@@ -143,6 +155,8 @@ public:
     void RequestStance(int stance) override { queuedStance_ = stance; }
     bool FlinchSupported() const override;
     void RequestFlinch(float strength) override { queuedFlinch_ = strength; }
+    bool SpeechSupported() const override;
+    void RequestSpeech(const void* line) override { queuedSpeech_ = line; }
 
     int MeatTypes() const override { return (int)cfg_.meatItems.size(); }
     std::optional<int> Count(int index) override;
@@ -170,6 +184,7 @@ private:
     float queuedLowerHealth_ = -1.0f;
     int queuedStance_ = -1;
     float queuedFlinch_ = -1.0f;
+    const void* queuedSpeech_ = nullptr;
     bool loggedStance_ = false;
     uint32_t queuedRemove_[kMaxNativeMeats] = {};
     uint32_t inFlightRemove_[kMaxNativeMeats] = {};

@@ -135,6 +135,15 @@ TEST(sickness_cramps_on_onset_on_every_color_change_and_more_often_when_worse) {
     CHECK(!s2.Update(1.0, true, 75, 0, off));
 }
 
+TEST(cramp_pain_voice_is_aloys_own_line_by_default) {
+    Config d = ParseConfig(L"", nullptr);
+    const uint8_t pain[16] = {0x31, 0xEF, 0x9B, 0x95, 0xA0, 0x85, 0x48, 0x84,
+                              0x88, 0xF0, 0x2F, 0xB5, 0x84, 0xCC, 0xA6, 0xC8};  // as the game stores it
+    CHECK(d.cramps.voice && std::memcmp(d.cramps.voiceLine.data(), pain, 16) == 0);
+    Config c = ParseConfig(L"[Cramps]\nVoice=false\nVoiceLine=11111111-2222-3333-4444-555555555555\n", nullptr);
+    CHECK(!c.cramps.voice && c.cramps.voiceLine[0] == 0x11 && c.cramps.voiceLine[15] == 0x55);
+}
+
 TEST(hunger_cramps_only_in_the_last_blocks_and_more_often_near_empty) {
     Config c;
     CrampScheduler s;

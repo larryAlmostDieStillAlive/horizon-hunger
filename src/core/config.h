@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -103,6 +104,9 @@ struct SicknessConfig {
 // [Cramps]: Aloy's pain flinch from sickness and from the last hunger blocks.
 struct CrampConfig {
     bool enabled = true;
+    bool voice = true;  // Aloy's own pain line (a game resource, found in memory by its id)
+    std::array<uint8_t, 16> voiceLine = {0x31, 0xEF, 0x9B, 0x95, 0xA0, 0x85, 0x48, 0x84,
+                                         0x88, 0xF0, 0x2F, 0xB5, 0x84, 0xCC, 0xA6, 0xC8};
     double strength = 1.0;              // the game's flinch value
     bool cancelCrouch = true;           // a cramp stands Aloy up (ends stealth)
     double minGapSeconds = 60.0;        // between periodic cramps
@@ -216,6 +220,7 @@ struct Config {
     int debugKey = 0x78;            // F9
     int toggleHudKey = 0;
     bool spyReactions = false;      // diagnostic: log the game's hit reaction / speech calls
+    int spyMarkKey = 0x7A;          // F11: writes a MARK line in the log while spying
     int flinchTestKey = 0;          // test only: plays Aloy's pain flinch (0 = off)
     double flinchTestStrength = 1.0;
 };

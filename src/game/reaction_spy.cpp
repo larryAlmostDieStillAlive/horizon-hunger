@@ -13,8 +13,8 @@ namespace hunger {
 namespace {
 
 constexpr int kDump = 48;       // bytes read behind each pointer argument
-constexpr int kMaxRecords = 64; // pending records
-constexpr int kMaxPerTarget = 40;
+constexpr int kMaxRecords = 256; // pending records
+constexpr int kMaxPerTarget = 300;
 
 struct Record {
     int target;

@@ -37,6 +37,8 @@ public:
     virtual void RequestStance(int /*stance: 0 standing, 1 crouching*/) {}
     virtual bool FlinchSupported() const { return false; }
     virtual void RequestFlinch(float /*strength*/) {}
+    virtual bool SpeechSupported() const { return false; }
+    virtual void RequestSpeech(const void* /*line*/) {}
 };
 
 }  // namespace hunger

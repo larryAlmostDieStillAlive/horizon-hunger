@@ -23,7 +23,8 @@ right machine part, or it kills her. Both bars are stored per save.
   the sickness bar turns purple or red, and when hunger reaches its last 3
   blocks, then every few minutes (more often the worse it gets, always with a
   pause between cramps). A cramp stands her up if she is crouching, so it
-  breaks stealth. Everything is in `[Cramps]`.
+  breaks stealth, and Aloy groans with her own in-game pain line. Everything is
+  in `[Cramps]`.
 
   | Recipe | Portions | Hunger | Per portion |
   |---|---|---|---|

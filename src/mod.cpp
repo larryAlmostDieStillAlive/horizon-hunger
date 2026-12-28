@@ -1,6 +1,7 @@
 #include "mod.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <optional>
@@ -17,6 +18,7 @@
 #include "core/load_gate.h"
 #include "core/sickness.h"
 #include <memory>
+#include <thread>
 
 #include "game/game_access.h"
 #include "game/log.h"
@@ -221,8 +223,10 @@ private:
         }
         if (toggleKey_.Pressed(cfg_.toggleHudKey, focused)) hudHidden_ = !hudHidden_;
 
-        if (g_spy)
+        if (g_spy) {
             for (const std::wstring& line : DrainReactionSpy()) Log(L"%s", line.c_str());
+            if (markKey_.Pressed(cfg_.spyMarkKey, focused)) Log(L"Spy MARK ----------------------------------");
+        }
 
         // ---- health ----
         access_->Poll(dt);
@@ -297,6 +301,36 @@ private:
     void PlayCramp(float strength) {
         access_->RequestFlinch(strength);
         if (cfg_.cramps.cancelCrouch) access_->RequestStance(kStanceStand);
+        if (cfg_.cramps.voice && access_->SpeechSupported()) {
+            if (const void* line = PainLine()) access_->RequestSpeech(line);
+        }
+    }
+
+    // Aloy's pain line, a game resource found in memory by its id. The search takes a
+    // few seconds, so it runs on its own thread; until it is done cramps are silent.
+    const void* PainLine() {
+        const uint8_t* image = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+        auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
+        size_t size = nt->OptionalHeader.SizeOfImage;
+        const uint8_t* id = cfg_.cramps.voiceLine.data();
+        const void* line = painLine_->load();
+        if (line && IsGameResource(line, id, image, size)) return line;
+        if (line) Log(L"Cramp voice: the pain line was unloaded, searching again");
+        painLine_->store(nullptr);
+        if (!searching_->load() && time_ - lastSearch_ > 30.0) {
+            searching_->store(true);
+            lastSearch_ = time_;
+            std::array<uint8_t, 16> want = cfg_.cramps.voiceLine;
+            auto found = painLine_;
+            auto busy = searching_;
+            std::thread([=] {
+                const void* p = FindGameResource(want.data(), image, size);
+                found->store(p);
+                Log(p ? L"Cramp voice: Aloy's pain line found" : L"Cramp voice: pain line not loaded yet");
+                busy->store(false);
+            }).detach();
+        }
+        return nullptr;
     }
 
     void HandleSaveEvents(bool inGame) {
@@ -608,10 +642,13 @@ private:
     DecayGate decayGate_;
     CraftPose pose_;
     CrampScheduler cramps_;
+    std::shared_ptr<std::atomic<const void*>> painLine_ = std::make_shared<std::atomic<const void*>>(nullptr);
+    std::shared_ptr<std::atomic<bool>> searching_ = std::make_shared<std::atomic<bool>>(false);
+    double lastSearch_ = -1e9;
     std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;
-    KeyEdge reloadKey_, debugKey_, toggleKey_, flinchKey_;
+    KeyEdge reloadKey_, debugKey_, toggleKey_, flinchKey_, markKey_;
 
     HWND game_ = nullptr;
     double windowSearch_ = 0;

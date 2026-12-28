@@ -130,6 +130,12 @@ const std::vector<TargetDef>& Targets() {
            "48 8B 88 A8 01 00 00 48 85 C9 74 ? 48 8B 01 FF 90 C8 01 00 00",
            Pick::Unique, Start::AtHit}},
          {}},
+        // Contextual speech (verified on 1.5.80.0): SayContextualSpeech(entity, line, 0, 0).
+        {"ContextualReactionComponent_sExportedSayContextualSpeech", &AnyShape, nullptr,
+         {{"48 85 C9 0F 84 ? ? ? ? 48 8B C4 55 57 41 56 48 8D 68 D8 48 81 EC 10 01 00 00 "
+           "49 8B F9 4C 8B F1 48 85 D2",
+           Pick::Unique, Start::AtHit}},
+         {}},
         // Pain flinch (verified on 1.5.80.0): Flinch(entity, float), posted like SetStance.
         {"HitReactionComponent_sExportedFlinch", &AnyShape, nullptr,
          {{"48 85 C9 0F 84 ? ? ? ? 53 48 83 EC 60 C5 F8 29 74 24 50 48 8D 15 ? ? ? ? 48 8B D9 "
@@ -141,7 +147,7 @@ const std::vector<TargetDef>& Targets() {
 }
 enum TargetIndex {
     kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead,
-    kSetStance, kIsCrouching, kFlinch
+    kSetStance, kIsCrouching, kSay, kFlinch
 };
 
 struct Image {
@@ -287,6 +293,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.kill = reinterpret_cast<decltype(f.kill)>(fn(kKill));
     f.isDead = reinterpret_cast<decltype(f.isDead)>(fn(kIsDead));
     f.flinch = reinterpret_cast<decltype(f.flinch)>(fn(kFlinch));
+    f.sayContextualSpeech = reinterpret_cast<decltype(f.sayContextualSpeech)>(fn(kSay));
     // IsCrouching: "add rcx,0A0h; lea rdx,[rip+HumanoidComponent RTTI]; call FindComponent" at +9.
     if (const uint8_t* ic = found[kIsCrouching]; ic && found[kSetStance] &&
         std::memcmp(ic + 0x10, "\x48\x8D\x15", 3) == 0 && ic[0x17] == 0xE8) {
@@ -447,6 +454,13 @@ void ApplyFlinch(const NativeFns& fns, void* entity, const JobRequest& req, JobR
     res->flinched = true;
 }
 
+// Aloy's own line, through the same entity message path: outside the lock too.
+void ApplySpeech(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
+    if (!fns.sayContextualSpeech || !req.speech) return;
+    fns.sayContextualSpeech(entity, req.speech, nullptr, nullptr);
+    res->spoke = true;
+}
+
 }  // namespace
 
 void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
@@ -462,6 +476,7 @@ void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
         RunLocked(fns, entity, req, res);
         ApplyStance(fns, entity, req, res);
         ApplyFlinch(fns, entity, req, res);
+        ApplySpeech(fns, entity, req, res);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         res->faulted = true;
         res->faultCode = GetExceptionCode();
@@ -631,6 +646,7 @@ void NativeGame::Submit() {
     req.lowerHealthTo = queuedLowerHealth_;
     req.stance = queuedStance_;
     req.flinch = queuedFlinch_;
+    req.speech = queuedSpeech_;
     // Death by starvation: the game's Kill, at most once per 10 s (the mod keeps asking during the hold).
     if (queuedLowerHealth_ == 0.0f && killCooldown_ <= 0) {
         req.kill = true;
@@ -663,6 +679,7 @@ void NativeGame::Submit() {
         queuedLowerHealth_ = -1.0f;
         queuedStance_ = -1;
         queuedFlinch_ = -1.0f;
+        queuedSpeech_ = nullptr;
         sinceSubmit_ = 0;
         inFlightFor_ = 0;
         return;
@@ -684,6 +701,7 @@ void NativeGame::Submit() {
             queuedLowerHealth_ = -1.0f;
             queuedStance_ = -1;
         queuedFlinch_ = -1.0f;
+        queuedSpeech_ = nullptr;
         }
         return;
     }
@@ -694,11 +712,13 @@ void NativeGame::Submit() {
     queuedLowerHealth_ = -1.0f;
     queuedStance_ = -1;
         queuedFlinch_ = -1.0f;
+        queuedSpeech_ = nullptr;
     sinceSubmit_ = 0;
     inFlightFor_ = 0;
 }
 
 bool NativeGame::FlinchSupported() const { return channel_->fns.flinch != nullptr; }
+bool NativeGame::SpeechSupported() const { return channel_->fns.sayContextualSpeech != nullptr; }
 
 bool NativeGame::InGame() const { return Fresh() && snapshot_.playerPresent; }
 
@@ -746,4 +766,45 @@ std::wstring NativeGame::Status() const {
     return name + (snapshot_.inventoryFound ? L"" : L" (inventory not found)");
 }
 
+namespace {
+// Plain C (SEH): look for the resource in one readable region.
+const void* ScanRegion(const uint8_t* p, size_t size, const uint8_t id[16], const uint8_t* image, size_t imageSize) {
+    uint64_t head;
+    std::memcpy(&head, id, 8);
+    __try {
+        for (size_t off = 8; off + 16 <= size; off += 8) {
+            if (*reinterpret_cast<const uint64_t*>(p + off) != head) continue;
+            if (std::memcmp(p + off, id, 16) != 0) continue;
+            uintptr_t vt = *reinterpret_cast<const uintptr_t*>(p + off - 8);
+            if (vt >= (uintptr_t)image && vt < (uintptr_t)image + imageSize) return p + off - 8;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
+}
+}  // namespace
+
+const void* FindGameResource(const uint8_t id[16], const uint8_t* image, size_t imageSize) {
+    MEMORY_BASIC_INFORMATION mbi;
+    for (const uint8_t* a = nullptr; VirtualQuery(a, &mbi, sizeof mbi) == sizeof mbi;
+         a = static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize) {
+        if (mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE)
+            if (const void* hit = ScanRegion(static_cast<const uint8_t*>(mbi.BaseAddress), mbi.RegionSize, id, image,
+                                             imageSize))
+                return hit;
+        if ((uintptr_t)a > (uintptr_t)mbi.BaseAddress + mbi.RegionSize) break;  // wrapped
+    }
+    return nullptr;
+}
+
+bool IsGameResource(const void* p, const uint8_t id[16], const uint8_t* image, size_t imageSize) {
+    if (!p) return false;
+    __try {
+        auto* b = static_cast<const uint8_t*>(p);
+        uintptr_t vt = *reinterpret_cast<const uintptr_t*>(b);
+        return vt >= (uintptr_t)image && vt < (uintptr_t)image + imageSize && std::memcmp(b + 8, id, 16) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 }  // namespace hunger

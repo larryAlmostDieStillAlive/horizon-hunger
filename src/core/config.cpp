@@ -610,6 +610,9 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Boolean(L"cramps", L"enabled", &cr.enabled);
     r.Number(L"cramps", L"strength", &cr.strength);
     r.Boolean(L"cramps", L"cancelcrouch", &cr.cancelCrouch);
+    r.Boolean(L"cramps", L"voice", &cr.voice);
+    r.Get(L"cramps", L"voiceline", &cr.voiceLine,
+          [](const std::wstring& t, std::array<uint8_t, 16>* out) { return ParseGuid(t, out->data()); });
     r.Number(L"cramps", L"mingapseconds", &cr.minGapSeconds);
     r.Boolean(L"cramps", L"sickness", &cr.sickness);
     r.Boolean(L"cramps", L"sicknessoncolorchange", &cr.sicknessOnColorChange);
@@ -632,6 +635,7 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Key(L"keys", L"togglehud", &c.toggleHudKey);
     r.Key(L"keys", L"flinchtest", &c.flinchTestKey);
     r.Boolean(L"debug", L"spyreactions", &c.spyReactions);
+    r.Key(L"debug", L"spymark", &c.spyMarkKey);
     r.Number(L"keys", L"flinchteststrength", &c.flinchTestStrength);
     return c;
 }

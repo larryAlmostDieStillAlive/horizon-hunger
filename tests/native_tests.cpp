@@ -228,6 +228,11 @@ void FakeFlinch(void* entity, float strength) {
     CHECK(!EntityLockHeldHere());
     g_flinchCalls.push_back({entity, strength});
 }
+std::vector<std::pair<void*, const void*>> g_speech;
+void FakeSay(void* entity, const void* line, void* a, void* b) {
+    CHECK(!EntityLockHeldHere() && a == nullptr && b == nullptr);
+    g_speech.push_back({entity, line});
+}
 NativeFns StanceFns() {
     NativeFns f = FakeFns();
     f.findComponent = &FakeFindComponent;
@@ -235,6 +240,7 @@ NativeFns StanceFns() {
     f.setStance = &FakeSetStance;
     f.isCrouching = &FakeIsCrouching;
     f.flinch = &FakeFlinch;
+    f.sayContextualSpeech = &FakeSay;
     return f;
 }
 
@@ -257,6 +263,41 @@ TEST(job_plays_the_pain_flinch_on_the_player_entity_outside_the_lock) {
     CHECK(g_flinchCalls[0].first == w.entity.b && g_flinchCalls[0].second == 0.5f);
     RunGameJob(FakeFns(), req, &res);  // not found in this build
     CHECK(!res.faulted && !res.flinched && g_flinchCalls.size() == 1);
+}
+
+// SayContextualSpeech(entity, line, nullptr, nullptr): Aloy says a line of her own.
+TEST(job_makes_aloy_say_the_requested_line_outside_the_lock) {
+    FakeWorld w;
+    g_world = &w;
+    g_speech.clear();
+    static int line;
+    JobResult res;
+    JobRequest req = MeatRequest();
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(g_speech.empty() && !res.spoke);
+    req.speech = &line;
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(res.spoke && g_speech.size() == 1 && g_speech[0].first == w.entity.b && g_speech[0].second == &line);
+    RunGameJob(FakeFns(), req, &res);  // not found in this build
+    CHECK(!res.faulted && !res.spoke && g_speech.size() == 1);
+}
+
+// A loaded game resource: vtable pointer (inside the game image) then its GGUUID.
+TEST(game_resource_is_found_in_memory_by_its_id) {
+    static uint8_t image[64];
+    const uint8_t id[16] = {0x31, 0xEF, 0x9B, 0x95, 0xA0, 0x85, 0x48, 0x84, 0x88, 0xF0, 0x2F, 0xB5, 0x84, 0xCC, 0xA6, 0xC8};
+    auto* fake = static_cast<uint8_t*>(VirtualAlloc(nullptr, 1 << 16, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    auto* decoy = fake + 0x100;  // same id, but no vtable in the image before it
+    std::memcpy(decoy + 8, id, 16);
+    auto* obj = fake + 0x2000;
+    uint8_t* vt = image + 8;
+    std::memcpy(obj, &vt, 8);
+    std::memcpy(obj + 8, id, 16);
+    CHECK(FindGameResource(id, image, sizeof image) == obj);
+    CHECK(IsGameResource(obj, id, image, sizeof image) && !IsGameResource(decoy, id, image, sizeof image));
+    obj[8] ^= 1;
+    CHECK(FindGameResource(id, image, sizeof image) == nullptr);
+    VirtualFree(fake, 0, MEM_RELEASE);
 }
 
 TEST(job_sets_the_stance_on_the_player_entity) {
@@ -563,13 +604,13 @@ struct KnownRvas {
     const wchar_t* version;
     uintptr_t player, maxHealth, health, setHealth, createJob, submitJob, removeItem, queue, kill, isDead;
     // Crafting stance (0 = not checked for this version).
-    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch;
+    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch, say;
 };
 const KnownRvas kKnown[] = {
     {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0,
-     0, 0, 0, 0, 0},
+     0, 0, 0, 0, 0, 0},
     {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220,
-     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0},
+     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0, 0x1008A60},
 };
 
 std::wstring ExeVersion(const wchar_t* path) {
@@ -628,6 +669,7 @@ TEST(signatures_resolve_on_the_real_game_exe) {
             CHECK(rva((void*)f.findComponent) == k->findComponent);
             CHECK(rva(f.humanoidRtti) == k->humanoidRtti);
             CHECK(rva((void*)f.flinch) == k->flinch);  // jmp target of HitReactionComponent_sExportedFlinch
+            CHECK(rva((void*)f.sayContextualSpeech) == k->say);  // jmp target of ..._sExportedSayContextualSpeech
         }
     }
     FreeLibrary(h);
