@@ -31,6 +31,23 @@ TEST(config_seconds_to_empty_and_legacy_hours) {
     CHECK(w.size() == 1);
 }
 
+TEST(decay_waits_for_start_delay_after_loading) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK_NEAR(c.startDelaySeconds, 15.0, 1e-9);
+    CHECK_NEAR(ParseConfig(L"[Hunger]\nStartDelaySeconds=0\n", nullptr).startDelaySeconds, 0.0, 1e-9);
+    DecayGate gate;
+    bool open = false;
+    for (int i = 0; i < 14; ++i) open = gate.Update(true, 1.0, 15.0);
+    CHECK(!open);                          // 14 s in game: still waiting
+    CHECK(gate.Update(true, 1.0, 15.0));   // 15 s: hunger drops
+    CHECK(!gate.Update(false, 1.0, 15.0)); // loading screen / menu
+    CHECK(!gate.Update(true, 1.0, 15.0));  // waits again from 0
+    for (int i = 0; i < 20; ++i) gate.Update(true, 1.0, 15.0);
+    gate.Restart();                        // a save was loaded with the player still present
+    CHECK(!gate.Update(true, 1.0, 15.0));
+    CHECK(DecayGate{}.Update(true, 0.03, 0.0));  // 0 = immediately
+}
+
 TEST(gamepad_buttons_xbox_and_playstation_names) {
     int m = -1;
     CHECK(ParsePadButtons(L"LB+DPadDown", &m) && m == (0x0100 | 0x0002));

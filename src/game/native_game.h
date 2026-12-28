@@ -49,9 +49,20 @@ struct NativeFns {
     double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
-// Scans the code section of a mapped PE image (the running game, or the exe
-// mapped as an image in tests). Every step is reported in `log`.
-bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std::wstring>* log);
+// Search methods, tried in this order for each function. Tests turn some off
+// to prove the fallbacks find the same functions.
+struct ResolveOptions {
+    bool exact = true;    // byte patterns of the known game version
+    bool byName = true;   // script export name registered next to the function
+    bool relaxed = true;  // short patterns, accepted only if the function's shape matches
+};
+
+// Scans a mapped PE image (the running game, or the exe mapped as an image in
+// tests). Every step is reported in `log`. Succeeds when the player and health
+// functions are found; RemoveItem and the job system are optional (null when
+// missing) and have slower fallbacks.
+bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std::wstring>* log,
+                      const ResolveOptions& options = {});
 
 struct JobRequest {
     uint64_t seq = 0;

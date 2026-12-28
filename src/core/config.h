@@ -84,6 +84,7 @@ struct Config {
     double startHunger = 100.0;     // new game / save without a record
     double respawnHunger = 35.0;    // minimum after dying of starvation
     bool decayOnlyWhenFocused = true;
+    double startDelaySeconds = 15.0; // in game this long (after loading) before hunger decays
     bool killAtZero = true;
     double deathHoldSeconds = 8.0;
 

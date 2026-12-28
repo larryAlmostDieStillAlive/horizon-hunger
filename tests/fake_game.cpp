@@ -41,7 +41,7 @@ int wmain() {
     char savesA[MAX_PATH * 3];
     WideCharToMultiByte(CP_UTF8, 0, saves.c_str(), -1, savesA, sizeof(savesA), nullptr, nullptr);
     snprintf(ini, sizeof(ini),
-             "[Hunger]\nHoursToEmpty=0.002\nStartHunger=100\nDecayOnlyWhenFocused=false\nDeathHoldSeconds=2\n"
+             "[Hunger]\nHoursToEmpty=0.002\nStartDelaySeconds=0\nStartHunger=100\nDecayOnlyWhenFocused=false\nDeathHoldSeconds=2\n"
              "[Crafting]\nGameMeatUseRestorePerMeat=15\n"
              "[Game]\nHealth=HorizonForbiddenWest.exe+%llX\nMaxHealth=HorizonForbiddenWest.exe+%llX\nSaveDirectory=%s\n"
              "[Meat1]\nName=Test Meat\nCount=HorizonForbiddenWest.exe+%llX\nType=int32\n",

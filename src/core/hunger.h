@@ -22,6 +22,21 @@ DebuffState DebuffsFor(double hunger, const Config& config);
 double DecayPerSecond(const Config& config);
 
 // Hunger value with a "heal over time" style feeding queue.
+// Hunger only decays after the player has been in game for `delay` seconds
+// without a break: covers loading screens where the player already exists.
+class DecayGate {
+public:
+    void Restart() { inGameFor_ = 0; }  // e.g. a save was loaded
+    bool Update(bool inGame, double dt, double delay) {
+        inGameFor_ = inGame ? inGameFor_ + dt : 0;
+        return inGame && inGameFor_ >= delay;
+    }
+    double Waited() const { return inGameFor_; }
+
+private:
+    double inGameFor_ = 0;
+};
+
 class HungerModel {
 public:
     explicit HungerModel(const Config& config);

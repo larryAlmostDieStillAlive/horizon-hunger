@@ -210,7 +210,8 @@ private:
 
         HandleSaveEvents();
 
-        bool active = inGame && (focused || !cfg_.decayOnlyWhenFocused) && !awaitingRespawn_;
+        bool settled = decayGate_.Update(inGame, dt, cfg_.startDelaySeconds);
+        bool active = settled && (focused || !cfg_.decayOnlyWhenFocused) && !awaitingRespawn_;
         model_.Tick(dt, active);
 
         HandleCrafting(dt, focused);
@@ -252,6 +253,7 @@ private:
                 awaitingRespawn_ = false;
                 deathTimer_ = 0;
                 detector_.SuppressFor(10.0);  // inventory changes during loading are not cooking
+                decayGate_.Restart();         // the loading screen may already have a player
                 lastSaveInfo_ = L"loaded " + ev.name + L" -> " + std::to_wstring((int)std::lround(value)) +
                                 (stored ? L"" : L" (no record)");
                 Log(L"Game loaded %s: hunger %.1f %s", ev.name.c_str(), value,
@@ -392,7 +394,9 @@ private:
                 h.debugLines.push_back(buf);
             }
             swprintf_s(buf, L"Hunger %.2f (+%.1f queued)  %s  decay %s", model_.Value(), model_.Pending(),
-                       TierName(h.tier), inGame && focused ? L"active" : L"paused");
+                       TierName(h.tier),
+                       !(inGame && focused) ? L"paused"
+                       : decayGate_.Waited() < cfg_.startDelaySeconds ? L"starting" : L"active");
             h.debugLines.push_back(buf);
             h.debugLines.push_back(L"Save: " + (lastSaveInfo_.empty() ? std::wstring(L"-") : lastSaveInfo_));
             if (configWarnings_) {
@@ -409,6 +413,7 @@ private:
     HungerModel model_;
     RationCrafter crafter_;
     MeatUseDetector detector_;
+    DecayGate decayGate_;
     std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;

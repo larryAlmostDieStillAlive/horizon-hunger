@@ -491,6 +491,74 @@ TEST(signatures_resolve_on_the_real_game_exe) {
     FreeLibrary(h);
 }
 
+// The fallbacks for other game versions must find the very same functions when
+// the exact patterns of this version are switched off.
+TEST(fallback_searches_find_the_same_functions_on_the_real_exe) {
+    HMODULE h = LoadLibraryExW(HFW_EXE_PATH, nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!h) {
+        std::printf("    SKIP: game exe not found at %ls\n", HFW_EXE_PATH);
+        return;
+    }
+    auto* base = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(h) & ~(uintptr_t)3);
+    auto rva = [&](const void* p) { return p ? (uintptr_t)p - (uintptr_t)base : 0; };
+
+    // Export names only (health functions).
+    NativeFns byName;
+    std::vector<std::wstring> log;
+    ResolveNativeFns(base, &byName, &log, {false, true, false});
+    for (auto& l : log) std::printf("    name: %ls\n", l.c_str());
+    log.clear();
+    CHECK(rva((void*)byName.getMaxHealth) == 0x959030);
+    CHECK(rva((void*)byName.getHealth) == 0x959070);
+    CHECK(rva((void*)byName.setHealth) == 0x9590A0);
+
+    // Short shape-checked patterns only.
+    NativeFns relaxed;
+    bool ok = ResolveNativeFns(base, &relaxed, &log, {false, false, true});
+    for (auto& l : log) std::printf("    short: %ls\n", l.c_str());
+    log.clear();
+    CHECK(ok);
+    CHECK(rva((void*)relaxed.getLocalPlayer) == 0x90DB30);
+    CHECK(rva((void*)relaxed.getMaxHealth) == 0x959030);
+    CHECK(rva((void*)relaxed.getHealth) == 0x959070);
+    CHECK(rva((void*)relaxed.setHealth) == 0x9590A0);
+    CHECK(rva(relaxed.jobQueue) == 0 || rva(relaxed.jobQueue) == 0x26AE840);
+    // RemoveItem and CreateJob have no safe short pattern: optional, left empty.
+    CHECK(relaxed.removeItem == nullptr && relaxed.createJob == nullptr);
+
+    // Names and short patterns together (what a different game version gets).
+    NativeFns other;
+    CHECK(ResolveNativeFns(base, &other, &log, {false, true, true}));
+    CHECK(rva((void*)other.getLocalPlayer) == 0x90DB30 && rva((void*)other.setHealth) == 0x9590A0);
+    FreeLibrary(h);
+}
+
+// Game builds without RemoveItem / the job system still work natively.
+TEST(native_game_works_without_job_system_and_remove_item) {
+    FakeWorld w;
+    g_world = &w;
+    NativeFns fns = FakeFns();
+    fns.createJob = nullptr;
+    fns.submitJob = nullptr;
+    fns.jobQueue = nullptr;
+    fns.removeItem = nullptr;
+    Config cfg;
+    NativeGame game(fns, cfg);
+    game.Poll(0.1);  // runs at once on this thread
+    CHECK(g_queue.empty());
+    CHECK(game.InGame());
+    CHECK(game.Count(0).value_or(-1) == 7);
+    CHECK(game.Status().find(L"[mod thread]") != std::wstring::npos);
+    CHECK(game.SetCount(0, 5));
+    game.Poll(0.1);
+    CHECK(w.removals.empty());                                   // no game function to call
+    CHECK(w.wild.item.Get<uint32_t>(hfw::kItemAmount) == 5);     // stack lowered in place
+    CHECK(w.wild.item.Get<uint32_t>(hfw::kItemRefCount) == 1);   // no reference taken
+    CHECK(game.LowerHealthTo(0));
+    game.Poll(0.1);
+    CHECK(w.health == 0);
+}
+
 int main() {
     int failedCases = 0;
     for (auto& c : t::Registry()) {
