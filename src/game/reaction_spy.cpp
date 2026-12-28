@@ -32,9 +32,10 @@ int g_dropped = 0;
 volatile long g_seen[8] = {}, g_seenPlayer[8] = {};
 void* (*g_getLocalPlayer)(int) = nullptr;
 
-enum Target { kFlinch, kHitSeries, kStagger, kSay, kRequest, kHitSet, kTargets };
+enum Target { kFlinch, kHitSeries, kStagger, kSay, kRequest, kHitSet, kSeriesStart, kTargets };
 const char* const kNames[kTargets] = {"Flinch", "TriggerFullHitReactionSeries", "StaggerActivate",
-                                       "SayContextualSpeech", "RequestContextualReaction", "ActivateHitReactionSet"};
+                                       "SayContextualSpeech", "RequestContextualReaction", "ActivateHitReactionSet",
+                                       "HitSeriesStart"};
 
 // Plain C (SEH): copy a few bytes from a pointer the game passed, if readable.
 bool SafeCopy(const void* p, uint8_t* out) {
@@ -109,6 +110,23 @@ U Hook_Stagger(U a, float f, U c, U d, U e, U g, U h, U i, U j, U k) {
     return o_stagger(a, f, c, d, e, g, h, i, j, k);
 }
 
+// Starts a hit reaction series (every reaction the game plays goes through here):
+// (series instance, float severity, hit info, int). Logged args: entity, instance,
+// series resource (+0x170, GGUUID at +8), hit info, its damage type, r9.
+uint64_t SafeRead64(uint64_t p) {
+    if (p < 0x10000) return 0;
+    __try {
+        return *reinterpret_cast<const uint64_t*>(p);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+StaggerFn o_seriesStart;
+U Hook_SeriesStart(U a, float f, U c, U d, U e, U g, U h, U i, U j, U k) {
+    Note(kSeriesStart, SafeRead64(a + 0x178), a, SafeRead64(a + 0x170), c, SafeRead64(c), d, f, 2, 4);
+    return o_seriesStart(a, f, c, d, e, g, h, i, j, k);
+}
+
 struct Site {
     int target;
     uintptr_t rva;
@@ -141,6 +159,8 @@ bool InstallReactionSpy(const uint8_t* base, void* (*getLocalPlayer)(int), std::
         {kRequest, 0x1009030, "48 85 C9 0F 84 AE 05 00 00 48 8B C4 55 57 41 56", (void*)&Hook_Request,
          (void**)&o_request},
         {kHitSet, 0x10B3F40, "48 85 C9 74 44 53 48 83 EC 20 48 8B DA 48 85 D2", (void*)&Hook_HitSet, (void**)&o_hitSet},
+        {kSeriesStart, 0x10A91D0, "48 8B C4 55 48 81 EC A0 01 00 00 80 B9 91 01 00", (void*)&Hook_SeriesStart,
+         (void**)&o_seriesStart},
     };
     MH_STATUS init = MH_Initialize();
     if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) {
