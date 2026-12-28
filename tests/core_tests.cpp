@@ -83,6 +83,29 @@ TEST(key_names) {
     CHECK(!ParseKey(L"F99", &vk));
 }
 
+TEST(shipped_ini_parses_cleanly_and_matches_defaults) {
+    std::vector<std::wstring> w;
+    Config c = LoadConfigFile(HUNGERMOD_SOURCE_DIR L"/HungerMod.ini", &w);
+    for (auto& m : w) std::printf("    warning: %ls\n", m.c_str());
+    CHECK(w.empty());
+    Config d;
+    CHECK_NEAR(c.hoursToEmpty, d.hoursToEmpty, 1e-9);
+    CHECK(c.craftKey == d.craftKey && c.reloadKey == d.reloadKey && c.debugKey == d.debugKey);
+    CHECK_NEAR(c.feedRatePerSecond, d.feedRatePerSecond, 1e-9);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(c.recipes[i].meatCost == d.recipes[i].meatCost);
+        CHECK_NEAR(c.recipes[i].restore, d.recipes[i].restore, 1e-9);
+        CHECK(c.recipes[i].name == d.recipes[i].name);
+    }
+    CHECK_NEAR(c.hungry.threshold, d.hungry.threshold, 1e-9);
+    CHECK_NEAR(c.starving.maxHealthFraction, d.starving.maxHealthFraction, 1e-9);
+    CHECK_NEAR(c.starving.drainPerMinute, d.starving.drainPerMinute, 1e-9);
+    CHECK(c.starving.vignette && !c.hungry.vignette);
+    CHECK(!c.health.configured && c.meats.empty());  // pointers ship empty
+    CHECK_NEAR(c.hud.posX, d.hud.posX, 1e-9);
+    CHECK(c.hud.blocks == d.hud.blocks);
+}
+
 // ---------- hunger model ----------
 
 TEST(decays_only_while_active) {

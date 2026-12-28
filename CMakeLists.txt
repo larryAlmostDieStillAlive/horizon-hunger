@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_compile_options(/W4 /utf-8 /permissive-)
+# Embed only the PDB file name, never the local build path, in shipped binaries.
+add_link_options(/PDBALTPATH:%_PDB%)
 
 include(FetchContent)
 # SOURCE_SUBDIR points nowhere so MinHook's own CMake project is not added;
@@ -53,6 +55,7 @@ target_link_libraries(hud_preview PRIVATE hunger_ui windowscodecs ole32)
 
 add_executable(hunger_tests tests/core_tests.cpp)
 target_link_libraries(hunger_tests PRIVATE hunger_core)
+target_compile_definitions(hunger_tests PRIVATE HUNGERMOD_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
 
 add_executable(save_monitor_tests tests/save_monitor_tests.cpp)
 target_link_libraries(save_monitor_tests PRIVATE hunger_game)
