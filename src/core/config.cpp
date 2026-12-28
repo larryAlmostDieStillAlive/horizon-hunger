@@ -482,13 +482,72 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     bool anyRecipe = std::any_of(c.recipes.begin(), c.recipes.end(), [](const RecipeConfig& x) { return x.enabled; });
     if (!anyRecipe) r.Warn(L"[Recipe*] all recipes are disabled: crafting is off");
 
-    r.Get(L"game", L"mode", &c.gameMode, ParseGameMode);
-    if (const std::wstring* raw = r.Raw(L"game", L"meatitems"); raw && !raw->empty()) {
+    // [Food]: item lists and the hunger levels that pick the ingredients.
+    auto readList = [&](const wchar_t* key, std::vector<ItemId>* list) {
+        const std::wstring* raw = r.Raw(L"food", key);
+        if (!raw || raw->empty()) return;
         std::vector<ItemId> items;
-        if (!ParseItemList(*raw, &items)) r.Warn(L"[Game] MeatItems: invalid list '" + *raw + L"'");
-        else if (items.size() > 8) r.Warn(L"[Game] MeatItems: at most 8 items");
-        else c.meatItems = items;
+        if (!ParseItemList(*raw, &items) || items.empty()) r.Warn(std::wstring(L"[Food] ") + key + L": invalid list");
+        else *list = items;
+    };
+    readList(L"white", &c.food.white);
+    readList(L"green", &c.food.green);
+    readList(L"blue", &c.food.blue);
+    readList(L"purple", &c.food.purple);
+    r.Number(L"food", L"whiteonlybelow", &c.food.whiteOnlyBelow);
+    r.Number(L"food", L"greenbelow", &c.food.greenBelow);
+    r.Number(L"food", L"bluebelow", &c.food.blueBelow);
+    c.food.whiteOnlyBelow = std::clamp(c.food.whiteOnlyBelow, 0.0, 100.0);
+    c.food.greenBelow = std::clamp(c.food.greenBelow, c.food.whiteOnlyBelow, 100.0);
+    c.food.blueBelow = std::clamp(c.food.blueBelow, c.food.greenBelow, 100.0);
+
+    // [Sickness]
+    SicknessConfig& sk = c.sickness;
+    r.Boolean(L"sickness", L"enabled", &sk.enabled);
+    r.Number(L"sickness", L"rolleveryminutes", &sk.rollEveryMinutes);
+    r.Number(L"sickness", L"hungercoefficient", &sk.hungerCoefficient);
+    r.Number(L"sickness", L"startsickness", &sk.startSickness);
+    r.Number(L"sickness", L"respawnsickness", &sk.respawnSickness);
+    r.Boolean(L"sickness", L"killatfull", &sk.killAtFull);
+    for (int t = 0; t < 4; ++t) {
+        std::wstring n = std::to_wstring(t + 1);
+        r.Number(L"sickness", (L"chancetier" + n).c_str(), &sk.chance[t]);
+        r.Number(L"sickness", (L"secondstofulltier" + n).c_str(), &sk.secondsToFull[t]);
+        sk.chance[t] = std::clamp(sk.chance[t], 0.0, 100.0);
+        sk.secondsToFull[t] = std::max(1.0, sk.secondsToFull[t]);
+        const wchar_t* doseKeys[3] = {L"low", L"mid", L"high"};
+        for (int d = 0; d < 3; ++d) {
+            std::wstring key = std::wstring(L"tier") + n + doseKeys[d];
+            r.Integer(L"medicine", (key + L"count").c_str(), &sk.doses[t][d].count);
+            r.Number(L"medicine", (key + L"cure").c_str(), &sk.doses[t][d].cure);
+            sk.doses[t][d].count = std::clamp(sk.doses[t][d].count, 1, 9999);
+            sk.doses[t][d].cure = std::clamp(sk.doses[t][d].cure, 0.0, 100.0);
+        }
     }
+    r.Text(L"medicine", L"lowname", &sk.doseNames[0]);
+    r.Text(L"medicine", L"midname", &sk.doseNames[1]);
+    r.Text(L"medicine", L"highname", &sk.doseNames[2]);
+    sk.rollEveryMinutes = std::clamp(sk.rollEveryMinutes, 0.1, 1440.0);
+    sk.hungerCoefficient = std::clamp(sk.hungerCoefficient, 1.0, 10.0);
+    sk.startSickness = std::clamp(sk.startSickness, 1.0, 99.0);
+    sk.respawnSickness = std::clamp(sk.respawnSickness, 1.0, 99.0);
+    auto readSickTier = [&](const wchar_t* prefix, TierConfig* t) {
+        std::wstring p(prefix);
+        r.Number(L"sickness", (p + L"threshold").c_str(), &t->threshold);
+        r.Number(L"sickness", (p + L"maxhealth").c_str(), &t->maxHealthFraction);
+        r.Number(L"sickness", (p + L"healthdrainperminute").c_str(), &t->drainPerMinute);
+        r.Boolean(L"sickness", (p + L"vignette").c_str(), &t->vignette);
+        t->maxHealthFraction = std::clamp(t->maxHealthFraction, 0.05, 1.0);
+        t->drainPerMinute = std::max(0.0, t->drainPerMinute);
+    };
+    readSickTier(L"mild", &sk.mild);
+    readSickTier(L"severe", &sk.severe);
+    readSickTier(L"critical", &sk.critical);
+
+    r.Get(L"game", L"mode", &c.gameMode, ParseGameMode);
+    if (r.Raw(L"game", L"meatitems"))
+        r.Warn(L"[Game] MeatItems is no longer used: food items are set in [Food] White/Green/Blue/Purple");
+    c.meatItems = WatchedItems(c.food);
     r.Pointer(L"game", L"health", &c.health);
     r.Type(L"game", L"healthtype", &c.healthType);
     r.Pointer(L"game", L"maxhealth", &c.maxHealth);
@@ -532,6 +591,14 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Color(L"hud", L"colorempty", &h.empty);
     r.Color(L"hud", L"coloroutline", &h.outline);
     r.Color(L"hud", L"colorvignette", &h.vignette);
+    r.Text(L"hud", L"sicknesslabel", &h.sicknessLabel);
+    r.Color(L"hud", L"colorsicklow", &h.sickLow);
+    r.Color(L"hud", L"colorsickmid", &h.sickMid);
+    r.Color(L"hud", L"colorsickhigh", &h.sickHigh);
+    r.Integer(L"hud", L"sicklowblocks", &h.sickLowBlocks);
+    r.Integer(L"hud", L"sickmidblocks", &h.sickMidBlocks);
+    h.sickLowBlocks = std::max(0, h.sickLowBlocks);
+    h.sickMidBlocks = std::max(0, h.sickMidBlocks);
     h.blocks = std::clamp(h.blocks, 3, 30);
     h.scale = std::clamp(h.scale, 0.3, 4.0);
 

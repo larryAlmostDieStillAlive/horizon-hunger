@@ -7,9 +7,11 @@
 #include "core/crafting.h"
 #include "core/hunger.h"
 #include "core/save_registry.h"
+#include "core/sickness.h"
 #include "core/signature.h"
 #include "test_main.h"
 
+#include <cmath>
 #include <cstring>
 
 using namespace hunger;
@@ -165,13 +167,34 @@ TEST(shipped_ini_parses_cleanly_and_matches_defaults) {
     CHECK(c.starving.vignette && !c.hungry.vignette);
     CHECK(!c.health.configured && c.meats.empty());  // pointers ship empty
     CHECK(c.gameMode == GameMode::Auto);
-    CHECK(c.meatItems.size() == d.meatItems.size());
-    for (size_t i = 0; i < c.meatItems.size() && i < d.meatItems.size(); ++i) {
-        CHECK(c.meatItems[i].name == d.meatItems[i].name);
-        CHECK(std::memcmp(c.meatItems[i].guid, d.meatItems[i].guid, 16) == 0);
+    // The ini repeats the built-in food lists and sickness settings.
+    Config p = ParseConfig(L"", nullptr);
+    CHECK(c.meatItems.size() == p.meatItems.size());
+    for (size_t i = 0; i < c.meatItems.size() && i < p.meatItems.size(); ++i) {
+        CHECK(c.meatItems[i].name == p.meatItems[i].name);
+        CHECK(std::memcmp(c.meatItems[i].guid, p.meatItems[i].guid, 16) == 0);
     }
+    CHECK(c.food.green.size() == p.food.green.size() && c.food.purple[0].name == L"Fiberzest");
+    CHECK_NEAR(c.food.whiteOnlyBelow, p.food.whiteOnlyBelow, 1e-9);
+    CHECK_NEAR(c.food.blueBelow, p.food.blueBelow, 1e-9);
+    const SicknessConfig &cs = c.sickness, &ds = d.sickness;
+    CHECK(cs.enabled && cs.killAtFull);
+    CHECK_NEAR(cs.rollEveryMinutes, ds.rollEveryMinutes, 1e-9);
+    CHECK_NEAR(cs.hungerCoefficient, ds.hungerCoefficient, 1e-9);
+    for (int t = 0; t < 4; ++t) {
+        CHECK_NEAR(cs.chance[t], ds.chance[t], 1e-9);
+        CHECK_NEAR(cs.secondsToFull[t], ds.secondsToFull[t], 1e-9);
+        for (int k = 0; k < 3; ++k) {
+            CHECK(cs.doses[t][k].count == ds.doses[t][k].count);
+            CHECK_NEAR(cs.doses[t][k].cure, ds.doses[t][k].cure, 1e-9);
+        }
+    }
+    CHECK_NEAR(cs.critical.maxHealthFraction, ds.critical.maxHealthFraction, 1e-9);
+    CHECK(cs.critical.vignette && !cs.mild.vignette);
     CHECK_NEAR(c.hud.posX, d.hud.posX, 1e-9);
     CHECK(c.hud.blocks == d.hud.blocks);
+    CHECK(c.hud.sickLowBlocks == d.hud.sickLowBlocks && c.hud.sickMidBlocks == d.hud.sickMidBlocks);
+    CHECK(std::fabs(c.hud.sickMid.b - d.hud.sickMid.b) < 0.01f);
 }
 
 // ---------- hunger model ----------
@@ -267,13 +290,15 @@ struct FakeInventory : MeatInventory {
 static CraftEvent Hold(RationCrafter& cr, FakeInventory& inv, double seconds, double hunger = 50) {
     CraftEvent last;
     for (double t = 0; t < seconds; t += 0.05) {
-        CraftEvent e = cr.Update(true, hunger, 0.05, inv);
+        CraftEvent e = cr.Update(true, FoodOptions(cr.GetConfig(), hunger, inv), hunger, 0.05, inv);
         if (e.result != CraftResult::None) last = e;
     }
     return last;
 }
 
-static CraftEvent Release(RationCrafter& cr, FakeInventory& inv) { return cr.Update(false, 50, 0.05, inv); }
+static CraftEvent Release(RationCrafter& cr, FakeInventory& inv) {
+    return cr.Update(false, FoodOptions(cr.GetConfig(), 50, inv), 50, 0.05, inv);
+}
 
 TEST(tap_cycles_recipes_low_mid_high) {
     Config c;
@@ -300,7 +325,8 @@ TEST(tap_skips_disabled_recipes) {
     inv.counts = {5};
     Hold(cr, inv, 0.1);
     Release(cr, inv);
-    CHECK(cr.Selected() == 2);
+    auto options = FoodOptions(c, 50, inv);
+    CHECK(options.size() == 2 && options[cr.Selected()].recipe == 2);  // Low -> High, Mid skipped
 }
 
 TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
@@ -312,7 +338,7 @@ TEST(hold_crafts_selected_recipe_and_spends_meat_across_types) {
     Release(cr, inv);  // select Mid: 3 meat
     CraftEvent e = Hold(cr, inv, c.tapMaxSeconds + c.craftHoldSeconds + 0.2);
     CHECK(e.result == CraftResult::Crafted);
-    CHECK_NEAR(e.restore, c.recipes[1].restore, 1e-9);
+    CHECK_NEAR(e.amount, c.recipes[1].restore, 1e-9);
     CHECK(inv.counts[0] == 0 && inv.counts[1] == 3);
     CHECK(e.consumed.size() == 2 && e.consumed[0] == 1 && e.consumed[1] == 2);
     // Holding on does not craft again until the key is released.
@@ -480,18 +506,149 @@ TEST(default_meat_items_are_the_four_game_meats_cheapest_first) {
     CHECK(items.size() == 4 && items[0].name == L"Wild Meat" && items[3].name == L"Rich Meat");
 }
 
-TEST(config_reads_game_mode_and_meat_items) {
+TEST(config_reads_game_mode_and_watches_food_and_cures) {
     std::vector<std::wstring> w;
-    Config c = ParseConfig(L"[Game]\nMode = pointers\nMeatItems = 5A4CFD6B-DA47-724E-B368-85013707837B:Bird Meat\n", &w);
+    Config c = ParseConfig(L"[Game]\nMode = pointers\n[Food]\nWhite = 5A4CFD6B-DA47-724E-B368-85013707837B:Bird Meat\n", &w);
     CHECK(w.empty());
     CHECK(c.gameMode == GameMode::Pointers);
-    CHECK(c.meatItems.size() == 1 && c.meatItems[0].name == L"Bird Meat");
+    CHECK(c.food.white.size() == 1 && c.meatItems[0].name == L"Bird Meat");
     Config d = ParseConfig(L"", nullptr);
-    CHECK(d.gameMode == GameMode::Auto && d.meatItems.size() == 4);  // previous behavior: defaults
+    CHECK(d.gameMode == GameMode::Auto);
+    // Every food item and every disease cure is watched once, food first.
+    CHECK(d.meatItems.size() > 100 && d.meatItems.size() <= 256  /* kMaxNativeMeats */);
+    CHECK(d.meatItems[0].name == L"Wild Meat");
+    for (const Disease& dis : Diseases()) CHECK(IndexOfItem(d.meatItems, dis.cure.guid) >= 0);
     std::vector<std::wstring> w2;
-    Config bad = ParseConfig(L"[Game]\nMode = turbo\nMeatItems = nope\n", &w2);
-    CHECK(w2.size() == 2);
-    CHECK(bad.gameMode == GameMode::Auto && bad.meatItems.size() == 4);  // defaults kept
+    Config bad = ParseConfig(L"[Game]\nMode = turbo\nMeatItems = nope\n[Food]\nGreen = nope\n", &w2);
+    CHECK(w2.size() == 3);  // bad mode, old MeatItems key, bad list
+    CHECK(bad.gameMode == GameMode::Auto && bad.food.green.size() == d.food.green.size());
+}
+
+// ---------- food by hunger level ----------
+
+TEST(food_ingredients_follow_hunger_level) {
+    Config c = ParseConfig(L"", nullptr);
+    struct WatchAll : MeatInventory {
+        std::vector<int> counts;
+        int MeatTypes() const override { return (int)counts.size(); }
+        std::optional<int> Count(int i) override { return counts[i]; }
+        bool SetCount(int i, int v) override { counts[i] = v; return true; }
+    } inv;
+    inv.counts.assign(c.meatItems.size(), 0);
+    auto at = [&](const ItemId& id) { return IndexOfItem(c.meatItems, id.guid); };
+    auto labels = [](const CraftOption& o) {
+        std::wstring s;
+        for (const auto& p : o.parts) s += p.label + L"x" + std::to_wstring(p.count) + L";";
+        return s;
+    };
+    // Last 3 blocks: white meat only. Low = 1 portion, Mid = 3, High = 5.
+    auto low = FoodOptions(c, 25, inv);
+    CHECK(low.size() == 3 && labels(low[0]) == L"Wild Meatx1;" && labels(low[1]) == L"Wild Meatx3;");
+    CHECK(labels(FoodOptions(c, 45, inv)[0]) == L"Wild Meatx1;green meatx1;");
+    CHECK(labels(FoodOptions(c, 75, inv)[2]) == L"Wild Meatx5;green meatx5;Rich Meatx5;");
+    CHECK(labels(FoodOptions(c, 95, inv)[0]) == L"Fiberzestx1;");  // last blocks: purple only
+
+    // Any green meat counts; the first one you have is used.
+    inv.counts[at(c.food.white[0])] = 2;
+    inv.counts[at(c.food.green[3])] = 1;  // Southern Beast Haunch
+    std::vector<int> take;
+    int have = 0;
+    CHECK(PlanCost(FoodOptions(c, 45, inv)[0], inv, &take, &have) && have == 1);
+    CHECK(take[at(c.food.white[0])] == 1 && take[at(c.food.green[3])] == 1);
+    CHECK(!PlanCost(FoodOptions(c, 45, inv)[1], inv, nullptr));  // Mid needs 3 of each
+}
+
+// ---------- sickness ----------
+
+TEST(disease_table_has_every_tier_and_known_cures) {
+    int perTier[5] = {};
+    for (const Disease& d : Diseases()) {
+        CHECK(d.tier >= 1 && d.tier <= 4);
+        ++perTier[d.tier];
+        uint8_t zero[16] = {};
+        CHECK(std::memcmp(d.cure.guid, zero, 16) != 0);
+    }
+    CHECK(perTier[1] == 3 && perTier[2] == 46 && perTier[3] == 45 && perTier[4] == 54);
+    CHECK(Diseases()[0].cure.name == L"Metal Shards");
+    CHECK(FindDisease(L"Grazer Fever") >= 0 && Diseases()[FindDisease(L"Grazer Fever")].cure.name == L"Grazer Circulator");
+}
+
+TEST(disease_chance_grows_per_missing_hunger_block) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK_NEAR(DiseaseChance(c, 1, 100), 0.05, 1e-12);
+    CHECK_NEAR(DiseaseChance(c, 4, 100), 0.01, 1e-12);
+    CHECK_NEAR(DiseaseChance(c, 1, 85), 0.05 * 1.05, 1e-12);          // one block missing
+    CHECK_NEAR(DiseaseChance(c, 1, 5), 0.05 * std::pow(1.05, 9), 1e-12);  // last block
+    Config k = ParseConfig(L"[Sickness]\nChanceTier1 = 10\nHungerCoefficient = 2\n", nullptr);
+    CHECK_NEAR(DiseaseChance(k, 1, 75), 0.10 * 4, 1e-12);
+}
+
+TEST(sickness_rolls_every_five_minutes_rises_and_is_cured_by_medicine) {
+    Config c = ParseConfig(L"[Crafting]\nFeedRatePerSecond = 0\n", nullptr);
+    std::vector<double> rolls;
+    size_t next = 0;
+    SicknessModel m(c, [&] { return next < rolls.size() ? rolls[next++] : 0.999; });
+    CHECK(m.Tick(299, true, 100) == -1 && !m.Sick());  // no roll before 5 minutes
+    rolls = {0.5, 0.5, 0.5, 0.04, 0.0};  // tiers 4,3,2 miss; tier 1 hits; first disease of tier 1
+    next = 0;
+    int got = m.Tick(1.5, true, 100);
+    CHECK(got == 0 && m.Sick() && m.Current()->cure.name == L"Metal Shards");
+    CHECK_NEAR(m.Value(), 10, 1e-9);
+    m.Tick(720, true, 100);                         // tier 1 fills in 2 h: 12 min = +10
+    CHECK_NEAR(m.Value(), 20, 1e-9);
+    m.Tick(720, false, 100);                        // paused: no change
+    CHECK_NEAR(m.Value(), 20, 1e-9);
+    m.Treat(45);
+    m.Tick(0.01, true, 100);
+    CHECK(!m.Sick() && m.JustCured() && !m.JustCured());
+    m.Start(0, 99.9);
+    m.Tick(10, true, 100);
+    CHECK(m.IsFull());
+    m.Set(L"Unknown disease", 50);
+    CHECK(!m.Sick());
+}
+
+TEST(sickness_debuffs_and_worst_of_both_bars) {
+    Config c = ParseConfig(L"", nullptr);
+    CHECK(SicknessDebuffs(95, false, c).maxHealthFraction == 1.0);
+    CHECK_NEAR(SicknessDebuffs(20, true, c).maxHealthFraction, 1.0, 1e-9);
+    CHECK_NEAR(SicknessDebuffs(65, true, c).maxHealthFraction, 0.65, 1e-9);
+    DebuffState crit = SicknessDebuffs(95, true, c);
+    CHECK(crit.vignette && crit.drainPerMinute > 0);
+    DebuffState w = WorstDebuffs(DebuffsFor(40, c), crit);
+    CHECK_NEAR(w.maxHealthFraction, 0.40, 1e-9);
+}
+
+TEST(medicine_doses_use_the_cure_and_get_better_when_bigger) {
+    Config c = ParseConfig(L"", nullptr);
+    auto shards = MedicineOptions(c, 1, 7, L"Metal Shards");
+    CHECK(shards.size() == 3 && shards[0].medicine && shards[0].parts[0].count == 50 && shards[2].amount == 100);
+    for (int t = 1; t <= 4; ++t) {
+        auto o = MedicineOptions(c, t, 3, L"X");
+        CHECK(o[0].parts[0].anyOf[0] == 3);
+        for (int d = 1; d < 3; ++d)
+            CHECK(o[d].amount / o[d].parts[0].count >= o[d - 1].amount / o[d - 1].parts[0].count);
+    }
+    CHECK(MedicineOptions(c, 2, -1, L"X").empty());  // cure not readable: no medicine
+}
+
+TEST(save_registry_keeps_sickness_per_save) {
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring path = std::wstring(tmp) + L"hunger_state_sick_test.ini";
+    {
+        SaveRegistry r(path);
+        r.Record(L"save1.dat", SaveRegistry::State{70, 42.5, L"Grazer Fever"}, 1000);
+        r.Record(L"save2.dat", 30, 2000);
+        CHECK(r.Store());
+    }
+    SaveRegistry r(path);
+    CHECK(r.Load());
+    auto s1 = r.LookupState(L"save1.dat", 1000);
+    CHECK(s1 && s1->hunger == 70 && std::fabs(s1->sickness - 42.5) < 1e-9 && s1->disease == L"Grazer Fever");
+    auto s2 = r.LookupState(L"save2.dat", 2000);
+    CHECK(s2 && s2->disease.empty() && s2->sickness == 0);
+    DeleteFileW(path.c_str());
 }
 
 int main() {

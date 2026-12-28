@@ -19,8 +19,16 @@ public:
     bool Load();
     bool Store() const;
 
+    // Everything stored for one save. A save recorded before sickness existed is healthy.
+    struct State {
+        double hunger = 0.0;
+        double sickness = 0.0;
+        std::wstring disease;   // disease name, empty = healthy
+    };
     void Record(const std::wstring& saveName, double hunger, uint64_t fileTime);
+    void Record(const std::wstring& saveName, const State& state, uint64_t fileTime);
     std::optional<double> Lookup(const std::wstring& saveName, uint64_t fileTime) const;
+    std::optional<State> LookupState(const std::wstring& saveName, uint64_t fileTime) const;
 
     double ObservedMaxHealth() const;
     void UpdateObservedMaxHealth(double health);
@@ -32,7 +40,7 @@ public:
 
 private:
     struct Entry {
-        double hunger = 0.0;
+        State state;
         uint64_t fileTime = 0;
     };
     std::wstring path_;

@@ -32,6 +32,7 @@ add_library(hunger_core STATIC
     src/core/hunger.cpp
     src/core/crafting.cpp
     src/core/save_registry.cpp
+    src/core/sickness.cpp
     src/core/signature.cpp)
 target_include_directories(hunger_core PUBLIC src)
 

@@ -40,7 +40,9 @@ bool SaveRegistry::Load() {
             if (key == L"ObservedMaxHealth") observedMaxHealth_ = _wtof(value.c_str());
         } else if (current.rfind(L"save:", 0) == 0) {
             Entry& e = entries_[NormalizeName(current.substr(5))];
-            if (key == L"Hunger") e.hunger = _wtof(value.c_str());
+            if (key == L"Hunger") e.state.hunger = _wtof(value.c_str());
+            else if (key == L"Sickness") e.state.sickness = _wtof(value.c_str());
+            else if (key == L"Disease") e.state.disease = value;
             else if (key == L"FileTime") e.fileTime = _wcstoui64(value.c_str(), nullptr, 10);
         }
     }
@@ -54,7 +56,9 @@ bool SaveRegistry::Store() const {
         out << L"; HungerMod state. Hunger per game save file. Safe to delete (resets hunger).\n";
         out << L"[Global]\nObservedMaxHealth=" << observedMaxHealth_ << L"\n";
         for (const auto& [name, e] : entries_) {
-            out << L"\n[save:" << name << L"]\nHunger=" << e.hunger << L"\nFileTime=" << e.fileTime << L"\n";
+            out << L"\n[save:" << name << L"]\nHunger=" << e.state.hunger << L"\nFileTime=" << e.fileTime << L"\n";
+            if (!e.state.disease.empty())
+                out << L"Sickness=" << e.state.sickness << L"\nDisease=" << e.state.disease << L"\n";
         }
     }
     std::wstring w = out.str();
@@ -75,17 +79,30 @@ bool SaveRegistry::Store() const {
 
 void SaveRegistry::Record(const std::wstring& saveName, double hunger, uint64_t fileTime) {
     std::lock_guard<std::mutex> lock(mu_);
-    entries_[NormalizeName(saveName)] = Entry{std::clamp(hunger, 0.0, 100.0), fileTime};
+    entries_[NormalizeName(saveName)] = Entry{State{std::clamp(hunger, 0.0, 100.0), 0.0, L""}, fileTime};
+}
+
+void SaveRegistry::Record(const std::wstring& saveName, const State& s, uint64_t fileTime) {
+    std::lock_guard<std::mutex> lock(mu_);
+    State clean{std::clamp(s.hunger, 0.0, 100.0), std::clamp(s.sickness, 0.0, 100.0), s.disease};
+    if (clean.sickness <= 0.0) clean.disease.clear();
+    entries_[NormalizeName(saveName)] = Entry{clean, fileTime};
 }
 
 std::optional<double> SaveRegistry::Lookup(const std::wstring& saveName, uint64_t fileTime) const {
+    auto s = LookupState(saveName, fileTime);
+    if (!s) return std::nullopt;
+    return s->hunger;
+}
+
+std::optional<SaveRegistry::State> SaveRegistry::LookupState(const std::wstring& saveName, uint64_t fileTime) const {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = entries_.find(NormalizeName(saveName));
     if (it == entries_.end()) return std::nullopt;
     uint64_t a = it->second.fileTime, b = fileTime;
     uint64_t diff = a > b ? a - b : b - a;
     if (diff > kTimeTolerance) return std::nullopt;
-    return it->second.hunger;
+    return it->second.state;
 }
 
 double SaveRegistry::ObservedMaxHealth() const {

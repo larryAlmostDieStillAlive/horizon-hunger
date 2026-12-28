@@ -57,6 +57,49 @@ struct Rgba {
     float r = 1, g = 1, b = 1, a = 1;
 };
 
+// [Food]: what one portion of a ration costs depends on how full the bar is.
+//   hunger <  whiteOnlyBelow : 1 white
+//   hunger <  greenBelow     : 1 white + 1 green
+//   hunger <  blueBelow      : 1 white + 1 green + 1 blue
+//   otherwise                : 1 purple
+// Within a list the first item you have is used.
+struct FoodConfig {
+    std::vector<ItemId> white, green, blue, purple;
+    double whiteOnlyBelow = 30.0, greenBelow = 60.0, blueBelow = 90.0;
+};
+FoodConfig DefaultFood();
+// Food + every disease cure, each once (sickness.cpp).
+std::vector<ItemId> WatchedItems(const FoodConfig& food);
+
+// One medicine dose: `count` cure items lower sickness by `cure` points.
+struct DoseConfig {
+    int count = 1;
+    double cure = 20.0;
+};
+
+// [Sickness]. Tiers 1..4 are stored at index 0..3.
+struct SicknessConfig {
+    bool enabled = true;
+    double rollEveryMinutes = 5.0;
+    double chance[4] = {5.0, 3.0, 2.0, 1.0};      // % per roll with hunger full
+    double hungerCoefficient = 1.05;               // chance x this per missing hunger block
+    double startSickness = 10.0;
+    double secondsToFull[4] = {7200.0, 10800.0, 14400.0, 21600.0};
+    double respawnSickness = 50.0;                 // after dying of sickness (same disease)
+    bool killAtFull = true;
+    // Debuffs while sickness >= threshold (same fields as the hunger tiers).
+    TierConfig mild{30.0, 0.85, 0.0, false};
+    TierConfig severe{60.0, 0.65, 0.0, false};
+    TierConfig critical{90.0, 0.40, 2.0, true};
+    std::wstring doseNames[3] = {L"Light Dose", L"Strong Dose", L"Full Cure"};
+    DoseConfig doses[4][3] = {
+        {{50, 20.0}, {100, 45.0}, {200, 100.0}},  // tier 1: Metal Shards
+        {{1, 20.0}, {2, 45.0}, {4, 100.0}},
+        {{1, 20.0}, {2, 45.0}, {4, 100.0}},
+        {{1, 30.0}, {2, 65.0}, {3, 100.0}},  // bigger doses give more per item
+    };
+};
+
 struct HudStyle {
     double posX = 0.028;            // fraction of the game client width
     double posY = 0.118;            // fraction of the game client height
@@ -76,6 +119,13 @@ struct HudStyle {
     Rgba empty{0.04f, 0.06f, 0.08f, 0.55f};
     Rgba outline{1.0f, 1.0f, 1.0f, 0.22f};
     Rgba vignette{0.35f, 0.02f, 0.0f, 0.55f};
+    // Sickness bar: first blocks yellow, then purple, last blocks red.
+    std::wstring sicknessLabel = L"SICKNESS";
+    Rgba sickLow{0.93f, 0.80f, 0.28f, 1.0f};
+    Rgba sickMid{0.62f, 0.38f, 0.86f, 1.0f};
+    Rgba sickHigh{0.88f, 0.22f, 0.18f, 1.0f};
+    int sickLowBlocks = 3;                 // blocks 1..3 yellow
+    int sickMidBlocks = 4;                 // blocks 4..7 purple, the rest red
 };
 
 struct Config {
@@ -106,9 +156,15 @@ struct Config {
         {L"Feast", true, 5, 100.0},
     };
 
+    // [Food], [Sickness]
+    FoodConfig food = DefaultFood();
+    SicknessConfig sickness;
+
     // [Game]
     GameMode gameMode = GameMode::Auto;
-    std::vector<ItemId> meatItems = DefaultMeatItems();  // native mode, spent in this order
+    // Inventory items the native backend reads: every food item and every
+    // disease cure (built by ParseConfig, see WatchedItems).
+    std::vector<ItemId> meatItems = WatchedItems(food);
     PointerChain health;
     ValueType healthType = ValueType::Float;
     PointerChain maxHealth;
@@ -162,6 +218,11 @@ bool ParseGameMode(const std::wstring& text, GameMode* out);
 bool ParseGuid(const std::wstring& text, uint8_t out[16]);
 // "UUID:Name, UUID:Name" (name optional). Empty text = empty list.
 bool ParseItemList(const std::wstring& text, std::vector<ItemId>* out);
+
+// Food items plus every disease cure, without duplicates (food first).
+std::vector<ItemId> WatchedItems(const FoodConfig& food);
+// Index of `guid` in `items`, -1 when absent.
+int IndexOfItem(const std::vector<ItemId>& items, const uint8_t guid[16]);
 
 std::wstring ReadTextFileUtf8(const std::wstring& path, bool* ok);
 

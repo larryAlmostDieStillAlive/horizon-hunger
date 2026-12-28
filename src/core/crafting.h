@@ -18,35 +18,62 @@ public:
 
 enum class CraftResult { None, RecipeChanged, Crafted, NotEnoughMeat, Full, Cancelled, WriteFailed, NoRecipe };
 
+// `count` pieces taken from the first items of `anyOf` (inventory indices) you have.
+struct Ingredient {
+    std::vector<int> anyOf;
+    int count = 1;
+    std::wstring label;            // e.g. "Wild Meat", "green meat"
+};
+
+// Something the craft key can make: a food ration or a medicine dose.
+struct CraftOption {
+    std::wstring name;
+    bool medicine = false;
+    int recipe = -1;               // index into Config::recipes (food) or dose 0..2 (medicine)
+    double amount = 0.0;           // hunger added or sickness removed
+    std::vector<Ingredient> parts;
+};
+
 struct CraftEvent {
     CraftResult result = CraftResult::None;
-    int recipe = -1;               // index into Config::recipes
-    double restore = 0.0;          // hunger to queue when Crafted
-    std::vector<int> consumed;     // pieces removed per meat type when Crafted
+    int option = -1;               // index into the options passed to Update
+    bool medicine = false;
+    double amount = 0.0;           // hunger to queue / sickness to cure when Crafted
+    std::vector<int> consumed;     // pieces removed per inventory index when Crafted
 };
 
 int TotalMeat(MeatInventory& inventory);
 
-// One key: tap = select next recipe, hold = craft the selected recipe
+// Pieces to take per inventory index to pay for `option`; false when short.
+// `have` (optional) receives how many portions of the option you could pay for.
+bool PlanCost(const CraftOption& option, MeatInventory& inventory, std::vector<int>* take, int* have = nullptr);
+
+// The food rations (Low/Mid/High) with their ingredients for the current hunger:
+// see FoodConfig. When the backend has no item list (pointer mode), any meat counts.
+std::vector<CraftOption> FoodOptions(const Config& config, double hunger, MeatInventory& inventory);
+// Medicine doses for a disease (tier 1..4) whose cure is inventory index `cure`.
+std::vector<CraftOption> MedicineOptions(const Config& config, int tier, int cure, const std::wstring& cureName);
+
+// One key: tap = select next option, hold = craft the selected one
 // (with a "hold to craft" progress ring like the game's own prompts).
 class RationCrafter {
 public:
     explicit RationCrafter(const Config& config);
     void SetConfig(const Config& config);
 
-    // `hunger` = current value + queued food.
-    CraftEvent Update(bool held, double hunger, double dt, MeatInventory& inventory);
+    // `hunger` = current value + queued food. `options` may change between
+    // calls (medicine appears while sick); the selection is kept by position.
+    CraftEvent Update(bool held, const std::vector<CraftOption>& options, double hunger, double dt,
+                      MeatInventory& inventory);
 
-    int Selected() const { return selected_; }  // index into Config::recipes, -1 if none
+    int Selected() const { return selected_; }  // index into the last options, -1 if none
     double Progress() const;                    // 0..1 while crafting
     bool Crafting() const { return crafting_; }
+    const Config& GetConfig() const { return config_; }
 
 private:
-    void SelectFirstEnabled();
-    void SelectNext();
-
     Config config_;
-    int selected_ = -1;
+    int selected_ = 0;
     bool pressed_ = false;
     bool crafting_ = false;
     bool waitRelease_ = false;
