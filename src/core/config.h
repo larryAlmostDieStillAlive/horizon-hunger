@@ -119,6 +119,13 @@ struct SicknessConfig {
 // [Cramps]: Aloy's pain flinch from sickness and from the last hunger blocks.
 struct CrampConfig {
     bool enabled = true;
+    // The cramp animation: a hit reaction series of Aloy's own (the head grab she does
+    // when a machine screams), played by its id. Falls back to the flinch.
+    bool reaction = true;
+    std::array<uint8_t, 16> reactionSeries = {0x57, 0xA8, 0xE8, 0x1D, 0xD4, 0x97, 0x40, 0x9A,
+                                              0x9B, 0x86, 0x20, 0x83, 0x0F, 0x97, 0xC9, 0x5A};
+    std::array<uint8_t, 16> reactionDamageType = {0x0F, 0x21, 0x3D, 0x75, 0x6F, 0xFA, 0x4E, 0x65,
+                                                  0x94, 0xCA, 0xC5, 0x38, 0xB6, 0x6F, 0xF6, 0xB8};
     bool voice = true;  // Aloy's own pain line (a game resource, found in memory by its id)
     std::array<uint8_t, 16> voiceLine = {0x31, 0xEF, 0x9B, 0x95, 0xA0, 0x85, 0x48, 0x84,
                                          0x88, 0xF0, 0x2F, 0xB5, 0x84, 0xCC, 0xA6, 0xC8};

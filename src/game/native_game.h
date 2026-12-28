@@ -66,6 +66,10 @@ struct NativeFns {
     // ContextualReactionComponent_sExportedSayContextualSpeech(entity, line, nullptr, nullptr):
     // Aloy says a line of her own (optional).
     void (*sayContextualSpeech)(void* entity, const void* line, void*, void*) = nullptr;
+    // HitReactionComponent_sExportedTriggerFullHitReactionSeries body (optional):
+    // (victim, series (GGUUID at +8), source (non-null), double3* pos, vec4* dir, hitLocation, damageType).
+    void (*triggerHitSeries)(void* victim, const void* series, void* source, const double* pos, const float* dir,
+                             int hitLocation, const void* damageType) = nullptr;
     double (*clockSeconds)() = nullptr;  // not from the game: nullptr = QueryPerformanceCounter (tests inject one)
 };
 
@@ -98,6 +102,8 @@ struct JobRequest {
     bool showMessage = true;
     int stance = -1;              // EStance to set (0 standing, 1 crouching), -1 = leave it
     float flinch = -1.0f;         // pain flinch strength, < 0 = none
+    const uint8_t* reactionSeries = nullptr;      // GGUUID of a hit reaction series to play
+    const void* reactionDamageType = nullptr;     // the damage type resource that goes with it
     float concentrationCap = -1.0f; // Concentration held at or below this fraction of max, < 0 = none
     const void* speech = nullptr; // a contextual speech resource for Aloy to say
 };
@@ -118,6 +124,7 @@ struct JobResult {
     bool flinched = false;
     bool spoke = false;
     bool concentrationCapped = false;
+    bool reacted = false;
     int counts[kMaxNativeMeats] = {};
     uint32_t removed[kMaxNativeMeats] = {};
 };
@@ -170,6 +177,11 @@ public:
     bool SpeechSupported() const override;
     std::optional<bool> Paused() const override;
     void SetConcentrationCap(float fraction) override { concentrationCap_ = fraction; }
+    bool ReactionSupported() const override;
+    void RequestReaction(const uint8_t* series, const void* damageType) override {
+        queuedSeries_ = series;
+        queuedDamageType_ = damageType;
+    }
     void RequestSpeech(const void* line) override { queuedSpeech_ = line; }
 
     int MeatTypes() const override { return (int)cfg_.meatItems.size(); }
@@ -200,6 +212,8 @@ private:
     float queuedFlinch_ = -1.0f;
     const void* queuedSpeech_ = nullptr;
     float concentrationCap_ = -1.0f;  // kept: sent with every job
+    const uint8_t* queuedSeries_ = nullptr;
+    const void* queuedDamageType_ = nullptr;
     bool loggedStance_ = false;
     uint32_t queuedRemove_[kMaxNativeMeats] = {};
     uint32_t inFlightRemove_[kMaxNativeMeats] = {};

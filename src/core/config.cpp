@@ -631,6 +631,10 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Number(L"cramps", L"strength", &cr.strength);
     r.Boolean(L"cramps", L"cancelcrouch", &cr.cancelCrouch);
     r.Boolean(L"cramps", L"voice", &cr.voice);
+    r.Boolean(L"cramps", L"reaction", &cr.reaction);
+    auto guid = [](const std::wstring& t, std::array<uint8_t, 16>* out) { return ParseGuid(t, out->data()); };
+    r.Get(L"cramps", L"reactionseries", &cr.reactionSeries, guid);
+    r.Get(L"cramps", L"reactiondamagetype", &cr.reactionDamageType, guid);
     r.Get(L"cramps", L"voiceline", &cr.voiceLine,
           [](const std::wstring& t, std::array<uint8_t, 16>* out) { return ParseGuid(t, out->data()); });
     r.Number(L"cramps", L"mingapseconds", &cr.minGapSeconds);

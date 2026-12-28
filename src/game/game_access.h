@@ -38,6 +38,9 @@ public:
     virtual bool FlinchSupported() const { return false; }
     virtual void RequestFlinch(float /*strength*/) {}
     virtual bool SpeechSupported() const { return false; }
+    // A hit reaction series on Aloy, by its GGUUID (16 bytes, kept alive by the caller).
+    virtual bool ReactionSupported() const { return false; }
+    virtual void RequestReaction(const uint8_t* /*series*/, const void* /*damageType*/) {}
     // Concentration (slow-mo bar) held at or below this fraction of its max; < 0 = no cap.
     virtual void SetConcentrationCap(float /*fraction*/) {}
     // Whether game time is frozen (pause menu, map, inventory). nullopt = unknown.

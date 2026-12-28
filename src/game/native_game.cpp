@@ -136,6 +136,12 @@ const std::vector<TargetDef>& Targets() {
            "49 8B F9 4C 8B F1 48 85 D2",
            Pick::Unique, Start::AtHit}},
          {}},
+        // TriggerFullHitReactionSeries body (verified on 1.5.80.0).
+        {"HitReactionComponent_sExportedTriggerFullHitReactionSeries", &AnyShape, nullptr,
+         {{"48 85 C9 0F 84 ? ? ? ? 48 8B C4 48 89 58 10 48 89 68 18 48 89 78 20 41 56 48 81 EC 20 01 00 00 "
+           "4D 8B F1 49 8B E8 48 8B FA 48 8B D9 48 85 D2",
+           Pick::Unique, Start::AtHit}},
+         {}},
         // GetMaxBulletTimeDuration(entity) (verified on 1.5.80.0): FindComponent(entity+0A0h,
         // BulletTimeComponent RTTI) at +19h/+20h. Gives the Concentration component.
         {"GetMaxBulletTimeDuration", &AnyShape, nullptr,
@@ -158,7 +164,7 @@ const std::vector<TargetDef>& Targets() {
 }
 enum TargetIndex {
     kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead,
-    kSetStance, kIsCrouching, kSay, kBulletTime, kGameModule, kFlinch
+    kSetStance, kIsCrouching, kSay, kHitSeries, kBulletTime, kGameModule, kFlinch
 };
 
 struct Image {
@@ -306,6 +312,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.flinch = reinterpret_cast<decltype(f.flinch)>(fn(kFlinch));
     f.sayContextualSpeech = reinterpret_cast<decltype(f.sayContextualSpeech)>(fn(kSay));
     f.gameModuleSlot = fn(kGameModule);
+    f.triggerHitSeries = reinterpret_cast<decltype(f.triggerHitSeries)>(fn(kHitSeries));
     if (const uint8_t* bt = found[kBulletTime]) {
         const uint8_t* find = RipTarget(bt + 0x20, 1, 5);
         if (img.InCode(find)) {
@@ -480,6 +487,18 @@ void ApplySpeech(const NativeFns& fns, void* entity, const JobRequest& req, JobR
     res->spoke = true;
 }
 
+// A hit reaction series on Aloy: the game looks the series up by the GGUUID at +8 in
+// her HitReactionComponent; she is her own source. Message path: outside the lock.
+void ApplyReaction(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
+    if (!fns.triggerHitSeries || !req.reactionSeries) return;
+    uint8_t series[24] = {};
+    std::memcpy(series + 8, req.reactionSeries, 16);
+    double pos[3] = {0.0, 0.0, 0.0};
+    float dir[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    fns.triggerHitSeries(entity, series, entity, pos, dir, -1, req.reactionDamageType);
+    res->reacted = true;
+}
+
 // Concentration cap: plain field writes on the component (max +0x58, current +0x5C).
 void ApplyConcentrationCap(const NativeFns& fns, void* entity, const JobRequest& req, JobResult* res) {
     if (!fns.bulletTimeFind || !fns.bulletTimeRtti || req.concentrationCap < 0.0f) return;
@@ -512,6 +531,7 @@ void RunGameJob(const NativeFns& fns, const JobRequest& req, JobResult* res) {
         ApplyFlinch(fns, entity, req, res);
         ApplySpeech(fns, entity, req, res);
         ApplyConcentrationCap(fns, entity, req, res);
+        ApplyReaction(fns, entity, req, res);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         res->faulted = true;
         res->faultCode = GetExceptionCode();
@@ -683,6 +703,8 @@ void NativeGame::Submit() {
     req.flinch = queuedFlinch_;
     req.speech = queuedSpeech_;
     req.concentrationCap = concentrationCap_;
+    req.reactionSeries = queuedSeries_;
+    req.reactionDamageType = queuedDamageType_;
     // Death by starvation: the game's Kill, at most once per 10 s (the mod keeps asking during the hold).
     if (queuedLowerHealth_ == 0.0f && killCooldown_ <= 0) {
         req.kill = true;
@@ -716,6 +738,8 @@ void NativeGame::Submit() {
         queuedStance_ = -1;
         queuedFlinch_ = -1.0f;
         queuedSpeech_ = nullptr;
+        queuedSeries_ = nullptr;
+        queuedDamageType_ = nullptr;
         sinceSubmit_ = 0;
         inFlightFor_ = 0;
         return;
@@ -738,6 +762,8 @@ void NativeGame::Submit() {
             queuedStance_ = -1;
         queuedFlinch_ = -1.0f;
         queuedSpeech_ = nullptr;
+        queuedSeries_ = nullptr;
+        queuedDamageType_ = nullptr;
         }
         return;
     }
@@ -749,11 +775,14 @@ void NativeGame::Submit() {
     queuedStance_ = -1;
         queuedFlinch_ = -1.0f;
         queuedSpeech_ = nullptr;
+        queuedSeries_ = nullptr;
+        queuedDamageType_ = nullptr;
     sinceSubmit_ = 0;
     inFlightFor_ = 0;
 }
 
 bool NativeGame::FlinchSupported() const { return channel_->fns.flinch != nullptr; }
+bool NativeGame::ReactionSupported() const { return channel_->fns.triggerHitSeries != nullptr; }
 std::optional<bool> NativeGame::Paused() const { return GamePaused(channel_->fns.gameModuleSlot); }
 bool NativeGame::SpeechSupported() const { return channel_->fns.sayContextualSpeech != nullptr; }
 

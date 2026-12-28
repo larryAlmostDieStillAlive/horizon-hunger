@@ -328,40 +328,49 @@ private:
 
     // One cramp: the flinch, and Aloy stands up (crouching or not), which ends stealth.
     void PlayCramp(float strength) {
-        access_->RequestFlinch(strength);
+        // The head grab (a hit reaction series of Aloy's own) when its damage type is
+        // loaded; otherwise the pain flinch.
+        const void* damageType = cfg_.cramps.reaction && access_->ReactionSupported()
+                                     ? Resolve(reactionType_, cfg_.cramps.reactionDamageType, L"head grab")
+                                     : nullptr;
+        if (damageType) access_->RequestReaction(cfg_.cramps.reactionSeries.data(), damageType);
+        else access_->RequestFlinch(strength);
         if (cfg_.cramps.cancelCrouch) access_->RequestStance(kStanceStand);
         if (cfg_.cramps.voice && access_->SpeechSupported()) {
-            if (const void* line = PainLine()) access_->RequestSpeech(line);
+            if (const void* line = Resolve(painLine_, cfg_.cramps.voiceLine, L"pain line")) access_->RequestSpeech(line);
         }
     }
 
-    // Aloy's pain line, a game resource found in memory by its id. The search takes a
-    // few seconds, so it runs on its own thread; until it is done cramps are silent.
-    const void* PainLine() {
+    // A game resource found in memory by its id. The search takes a few seconds, so it
+    // runs on its own thread; until it is done the caller goes without it.
+    struct ResourceSlot {
+        std::shared_ptr<std::atomic<const void*>> ptr = std::make_shared<std::atomic<const void*>>(nullptr);
+        std::shared_ptr<std::atomic<bool>> busy = std::make_shared<std::atomic<bool>>(false);
+        double lastSearch = -1e9;
+    };
+    const void* Resolve(ResourceSlot& slot, const std::array<uint8_t, 16>& id, const wchar_t* what) {
         const uint8_t* image = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
         auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
         size_t size = nt->OptionalHeader.SizeOfImage;
-        const uint8_t* id = cfg_.cramps.voiceLine.data();
-        const void* line = painLine_->load();
-        if (line && IsGameResource(line, id, image, size)) return line;
-        if (line) Log(L"Cramp voice: the pain line was unloaded, searching again");
-        painLine_->store(nullptr);
-        if (!searching_->load() && time_ - lastSearch_ > 30.0) {
-            searching_->store(true);
-            lastSearch_ = time_;
-            std::array<uint8_t, 16> want = cfg_.cramps.voiceLine;
-            auto found = painLine_;
-            auto busy = searching_;
+        const void* p = slot.ptr->load();
+        if (p && IsGameResource(p, id.data(), image, size)) return p;
+        if (p) Log(L"Cramp: the %s was unloaded, searching again", what);
+        slot.ptr->store(nullptr);
+        if (!slot.busy->load() && time_ - slot.lastSearch > 30.0) {
+            slot.busy->store(true);
+            slot.lastSearch = time_;
+            std::wstring name = what;
+            auto found = slot.ptr;
+            auto busy = slot.busy;
             std::thread([=] {
-                const void* p = FindGameResource(want.data(), image, size);
-                found->store(p);
-                Log(p ? L"Cramp voice: Aloy's pain line found" : L"Cramp voice: pain line not loaded yet");
+                const void* r = FindGameResource(id.data(), image, size);
+                found->store(r);
+                Log(r ? L"Cramp: %s found" : L"Cramp: %s not loaded yet", name.c_str());
                 busy->store(false);
             }).detach();
         }
         return nullptr;
     }
-
     void HandleSaveEvents(bool inGame) {
         // Without health access nothing tells menus from gameplay (pointer mode, not set up).
         bool canTell = access_->HealthSupported();
@@ -675,9 +684,7 @@ private:
     DecayGate decayGate_;
     CraftPose pose_;
     CrampScheduler cramps_;
-    std::shared_ptr<std::atomic<const void*>> painLine_ = std::make_shared<std::atomic<const void*>>(nullptr);
-    std::shared_ptr<std::atomic<bool>> searching_ = std::make_shared<std::atomic<bool>>(false);
-    double lastSearch_ = -1e9;
+    ResourceSlot painLine_, reactionType_;
     std::unique_ptr<GameAccess> access_;
     SaveMonitor monitor_;
     Overlay overlay_;

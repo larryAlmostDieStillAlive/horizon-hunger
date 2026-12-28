@@ -236,6 +236,17 @@ void FakeSay(void* entity, const void* line, void* a, void* b) {
     CHECK(!EntityLockHeldHere() && a == nullptr && b == nullptr);
     g_speech.push_back({entity, line});
 }
+struct ReactionCall {
+    void* victim; uint8_t series[16]; void* source; double pos[3]; int hitLocation; const void* damageType;
+};
+std::vector<ReactionCall> g_reactions;
+void FakeTriggerSeries(void* victim, const void* series, void* source, const double* pos, const float* dir,
+                       int hitLocation, const void* damageType) {
+    CHECK(!EntityLockHeldHere() && dir != nullptr);
+    ReactionCall c{victim, {}, source, {pos[0], pos[1], pos[2]}, hitLocation, damageType};
+    std::memcpy(c.series, static_cast<const uint8_t*>(series) + 8, 16);  // looked up by its GGUUID
+    g_reactions.push_back(c);
+}
 NativeFns StanceFns() {
     NativeFns f = FakeFns();
     f.findComponent = &FakeFindComponent;
@@ -245,6 +256,7 @@ NativeFns StanceFns() {
     f.flinch = &FakeFlinch;
     f.sayContextualSpeech = &FakeSay;
     f.bulletTimeFind = &FakeFindComponent;
+    f.triggerHitSeries = &FakeTriggerSeries;
     f.bulletTimeRtti = g_bulletRtti.b;
     return f;
 }
@@ -307,6 +319,29 @@ TEST(game_is_paused_when_game_time_is_frozen) {
     CHECK(!GamePaused(&none).has_value() && !GamePaused(nullptr).has_value());
     void* bad = reinterpret_cast<void*>(0x10);
     CHECK(!GamePaused(&bad).has_value());
+}
+
+// TriggerFullHitReactionSeries(victim, series, source, pos, dir, -1, damageType): the
+// series is found by its GGUUID (at +8), the source must be non-null: Aloy herself.
+TEST(job_plays_a_hit_reaction_series_on_aloy_outside_the_lock) {
+    FakeWorld w;
+    g_world = &w;
+    g_reactions.clear();
+    static const uint8_t id[16] = {0x57, 0xA8, 0xE8, 0x1D, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    static int damageType;
+    JobResult res;
+    JobRequest req = MeatRequest();
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(g_reactions.empty() && !res.reacted);
+    req.reactionSeries = id;
+    req.reactionDamageType = &damageType;
+    RunGameJob(StanceFns(), req, &res);
+    CHECK(res.reacted && g_reactions.size() == 1);
+    const ReactionCall& c = g_reactions[0];
+    CHECK(c.victim == w.entity.b && c.source == w.entity.b && std::memcmp(c.series, id, 16) == 0);
+    CHECK(c.hitLocation == -1 && c.damageType == &damageType && c.pos[0] == 0 && c.pos[2] == 0);
+    RunGameJob(FakeFns(), req, &res);  // not found in this build
+    CHECK(!res.faulted && !res.reacted && g_reactions.size() == 1);
 }
 
 // Concentration cap: current (+0x5C) is held at or below cap x max (+0x58).
@@ -655,13 +690,13 @@ struct KnownRvas {
     const wchar_t* version;
     uintptr_t player, maxHealth, health, setHealth, createJob, submitJob, removeItem, queue, kill, isDead;
     // Crafting stance (0 = not checked for this version).
-    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch, say, gameModule;
+    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch, say, gameModule, hitSeries;
 };
 const KnownRvas kKnown[] = {
     {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0,
-     0, 0, 0, 0, 0, 0, 0},
+     0, 0, 0, 0, 0, 0, 0, 0},
     {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220,
-     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0, 0x1008A60, 0x8983150},
+     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0, 0x1008A60, 0x8983150, 0x10A56B0},
 };
 
 std::wstring ExeVersion(const wchar_t* path) {
@@ -722,6 +757,7 @@ TEST(signatures_resolve_on_the_real_game_exe) {
             CHECK(rva((void*)f.flinch) == k->flinch);  // jmp target of HitReactionComponent_sExportedFlinch
             CHECK(rva((void*)f.sayContextualSpeech) == k->say);  // jmp target of ..._sExportedSayContextualSpeech
             CHECK(rva((void*)f.gameModuleSlot) == k->gameModule);  // global holding the GameModule
+            CHECK(rva((void*)f.triggerHitSeries) == k->hitSeries);  // ..._sExportedTriggerFullHitReactionSeries body
             CHECK(f.bulletTimeFind == f.findComponent && f.bulletTimeRtti != nullptr);  // Concentration
         }
     }
