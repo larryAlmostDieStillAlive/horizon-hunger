@@ -205,7 +205,8 @@ bool HookApi(const wchar_t* module, const char* proc, void* detour, T* original)
 }
 
 // ---- directory watcher ----
-std::thread g_watcher;
+// Heap-allocated: a joinable global std::thread would std::terminate at game exit.
+std::thread* g_watcher = nullptr;
 HANDLE g_stopEvent = nullptr;
 
 void WatcherThread(std::wstring dir) {
@@ -295,7 +296,7 @@ bool SaveMonitor::Start(const std::wstring& saveDir, bool installHooks, std::wst
     if (g_saveDir.empty()) { if (error) *error = L"save directory is empty"; return false; }
 
     g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    g_watcher = std::thread(WatcherThread, saveDir);
+    g_watcher = new std::thread(WatcherThread, saveDir);
 
     if (installHooks) {
         MH_STATUS s = MH_Initialize();
@@ -326,7 +327,9 @@ void SaveMonitor::Stop() {
         g_hooksInstalled = false;
     }
     if (g_stopEvent) SetEvent(g_stopEvent);
-    if (g_watcher.joinable()) g_watcher.join();
+    if (g_watcher && g_watcher->joinable()) g_watcher->join();
+    delete g_watcher;
+    g_watcher = nullptr;
     if (g_stopEvent) { CloseHandle(g_stopEvent); g_stopEvent = nullptr; }
 }
 

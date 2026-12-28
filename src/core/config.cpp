@@ -292,7 +292,7 @@ Config ParseConfig(const std::wstring& text, std::vector<std::wstring>* warnings
     r.Boolean(L"hunger", L"decayonlywhenfocused", &c.decayOnlyWhenFocused);
     r.Boolean(L"hunger", L"killatzero", &c.killAtZero);
     r.Number(L"hunger", L"deathholdseconds", &c.deathHoldSeconds);
-    if (c.hoursToEmpty < 0.01) { r.Warn(L"[Hunger] HoursToEmpty too small, using 0.01"); c.hoursToEmpty = 0.01; }
+    if (c.hoursToEmpty < 0.001) { r.Warn(L"[Hunger] HoursToEmpty too small, using 0.001"); c.hoursToEmpty = 0.001; }
     c.startHunger = std::clamp(c.startHunger, 0.0, 100.0);
     c.respawnHunger = std::clamp(c.respawnHunger, 1.0, 100.0);
 

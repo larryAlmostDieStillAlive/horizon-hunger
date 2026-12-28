@@ -1,0 +1,93 @@
+// End-to-end test host, built as "HorizonForbiddenWest.exe". It owns fake
+// health/meat values in its own memory, writes a HungerMod.ini that points at
+// them, loads the real winmm.dll proxy and checks what the mod does:
+//   - winmm exports are forwarded (timeGetTime works through the proxy)
+//   - hunger debuffs cap health, and an empty bar sets health to 0
+//   - meat spent by the "game" is detected
+//   - a save written to the save folder is recorded in HungerMod_state.ini
+// It never takes keyboard focus. Exit code 0 = pass.
+#include <windows.h>
+
+#include <cstdio>
+#include <fstream>
+#include <string>
+
+volatile float g_health = 500.0f;
+volatile float g_maxHealth = 500.0f;
+volatile int g_meat = 7;
+
+static std::wstring Dir() {
+    wchar_t p[MAX_PATH];
+    GetModuleFileNameW(nullptr, p, MAX_PATH);
+    std::wstring s(p);
+    return s.substr(0, s.find_last_of(L'\\'));
+}
+
+static unsigned long long Rva(const volatile void* p) {
+    return (unsigned long long)((uintptr_t)p - (uintptr_t)GetModuleHandleW(nullptr));
+}
+
+static std::string ReadAll(const std::wstring& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+int wmain() {
+    std::wstring dir = Dir();
+    std::wstring saves = dir + L"\\saves";
+    CreateDirectoryW(saves.c_str(), nullptr);
+
+    char ini[2048];
+    char savesA[MAX_PATH * 3];
+    WideCharToMultiByte(CP_UTF8, 0, saves.c_str(), -1, savesA, sizeof(savesA), nullptr, nullptr);
+    snprintf(ini, sizeof(ini),
+             "[Hunger]\nHoursToEmpty=0.002\nStartHunger=100\nDecayOnlyWhenFocused=false\nDeathHoldSeconds=2\n"
+             "[Crafting]\nGameMeatUseRestorePerMeat=15\n"
+             "[Game]\nHealth=HorizonForbiddenWest.exe+%llX\nMaxHealth=HorizonForbiddenWest.exe+%llX\nSaveDirectory=%s\n"
+             "[Meat1]\nName=Test Meat\nCount=HorizonForbiddenWest.exe+%llX\nType=int32\n",
+             Rva(&g_health), Rva(&g_maxHealth), savesA, Rva(&g_meat));
+    {
+        std::ofstream f(dir + L"\\HungerMod.ini", std::ios::binary);
+        f << ini;
+    }
+
+    HMODULE proxy = LoadLibraryW((dir + L"\\winmm.dll").c_str());
+    if (!proxy) { std::printf("FAIL: could not load winmm.dll proxy (%lu)\n", GetLastError()); return 1; }
+    auto tgt = reinterpret_cast<DWORD(WINAPI*)()>(GetProcAddress(proxy, "timeGetTime"));
+    bool forwarded = tgt && tgt() > 0;
+    std::printf("%s winmm forwarding (timeGetTime)\n", forwarded ? "PASS" : "FAIL");
+
+    float minHealth = 500.0f;
+    bool capped = false, dead = false;
+    for (int i = 0; i < 250; ++i) {  // 25 s
+        Sleep(100);
+        if (i == 20) g_meat = 5;  // the game spends 2 meat (cooking)
+        if (i == 30) {            // the game writes a save
+            HANDLE h = CreateFileW((saves + L"\\quicksave0.dat").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            DWORD w;
+            WriteFile(h, "save-bytes", 10, &w, nullptr);
+            CloseHandle(h);
+        }
+        float h = g_health;
+        if (h < minHealth) minHealth = h;
+        if (h < 499.0f && h > 1.0f) capped = true;
+        if (h <= 0.0f) { dead = true; break; }
+        // Regenerate like the game would, so the cap has to keep working.
+        if (h > 0.0f && h < 500.0f) g_health = h + 1.0f;
+    }
+    Sleep(300);
+
+    std::string log = ReadAll(dir + L"\\HungerMod.log");
+    std::string state = ReadAll(dir + L"\\HungerMod_state.ini");
+    bool meatSeen = log.find("Game used 2 meat") != std::string::npos;
+    bool saved = state.find("quicksave0.dat") != std::string::npos;
+    bool starvedLogged = log.find("Starved") != std::string::npos;
+
+    std::printf("%s health capped by hunger debuffs (min %.1f)\n", capped ? "PASS" : "FAIL", minHealth);
+    std::printf("%s starvation set health to 0\n", dead && starvedLogged ? "PASS" : "FAIL");
+    std::printf("%s game meat use detected\n", meatSeen ? "PASS" : "FAIL");
+    std::printf("%s save recorded in state file\n", saved ? "PASS" : "FAIL");
+    bool ok = forwarded && capped && dead && starvedLogged && meatSeen && saved;
+    std::fflush(stdout);
+    ExitProcess(ok ? 0 : 1);  // never FreeLibrary: the mod thread is still running
+}
