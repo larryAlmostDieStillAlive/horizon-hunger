@@ -46,6 +46,8 @@ struct NativeFns {
     void** (*createJob)(void** out, void* a, void* b, void* userData, void (*callback)(void*)) = nullptr;
     void (*submitJob)(void* queue, void* job) = nullptr;
     void* jobQueue = nullptr;
+    // Global holding the GameModule (optional): pause count +0x20, time scale +0x80.
+    const void* gameModuleSlot = nullptr;
     // Entity::Kill(entity, instigator or nullptr, damage info or nullptr = the entity's default). Optional.
     void (*kill)(void* entity, void* instigator, void* damageInfo) = nullptr;
     bool (*isDead)(void* entity) = nullptr;  // optional
@@ -122,6 +124,11 @@ void RunGameJob(const NativeFns& fns, const JobRequest& request, JobResult* resu
 // A loaded game resource by its GGUUID: an object whose first field is a vtable inside
 // the game image and whose next 16 bytes are the id. Scans the process's private
 // read-write memory (seconds: call it off the game thread). nullptr if none.
+// Whether game time is frozen (pause menu, inventory, map...), read from the global
+// holding the GameModule: pause count > 0 and effective time scale 0. nullopt when
+// it cannot be read (no GameModule yet, bad pointer). Safe from any thread.
+std::optional<bool> GamePaused(const void* slot);
+
 const void* FindGameResource(const uint8_t id[16], const uint8_t* image, size_t imageSize);
 // Whether p still is that resource (it may be unloaded later).
 bool IsGameResource(const void* p, const uint8_t id[16], const uint8_t* image, size_t imageSize);
@@ -156,6 +163,7 @@ public:
     bool FlinchSupported() const override;
     void RequestFlinch(float strength) override { queuedFlinch_ = strength; }
     bool SpeechSupported() const override;
+    std::optional<bool> Paused() const override;
     void RequestSpeech(const void* line) override { queuedSpeech_ = line; }
 
     int MeatTypes() const override { return (int)cfg_.meatItems.size(); }

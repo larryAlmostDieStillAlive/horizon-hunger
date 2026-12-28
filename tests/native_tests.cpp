@@ -282,6 +282,28 @@ TEST(job_makes_aloy_say_the_requested_line_outside_the_lock) {
     CHECK(!res.faulted && !res.spoke && g_speech.size() == 1);
 }
 
+// GameModule: int pause count at +0x20, float effective time scale at +0x80 (0 = frozen).
+TEST(game_is_paused_when_game_time_is_frozen) {
+    alignas(8) uint8_t gm[0x100] = {};
+    void* slot = gm;
+    auto set = [&](int count, float scale) {
+        std::memcpy(gm + 0x20, &count, 4);
+        std::memcpy(gm + 0x80, &scale, 4);
+    };
+    set(0, 1.0f);
+    CHECK(GamePaused(&slot) == false);
+    set(1, 0.0f);
+    CHECK(GamePaused(&slot) == true);
+    set(1, 1.0f);  // a pause that keeps time running
+    CHECK(GamePaused(&slot) == false);
+    set(0, 0.3f);  // slow motion is not a pause
+    CHECK(GamePaused(&slot) == false);
+    void* none = nullptr;
+    CHECK(!GamePaused(&none).has_value() && !GamePaused(nullptr).has_value());
+    void* bad = reinterpret_cast<void*>(0x10);
+    CHECK(!GamePaused(&bad).has_value());
+}
+
 // A loaded game resource: vtable pointer (inside the game image) then its GGUUID.
 TEST(game_resource_is_found_in_memory_by_its_id) {
     static uint8_t image[64];
@@ -604,13 +626,13 @@ struct KnownRvas {
     const wchar_t* version;
     uintptr_t player, maxHealth, health, setHealth, createJob, submitJob, removeItem, queue, kill, isDead;
     // Crafting stance (0 = not checked for this version).
-    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch, say;
+    uintptr_t setStance, isCrouching, findComponent, humanoidRtti, flinch, say, gameModule;
 };
 const KnownRvas kKnown[] = {
     {L"1.0.37.0", 0x90DB30, 0x959030, 0x959070, 0x9590A0, 0x4F4A00, 0x218670, 0x11FC620, 0x26AE840, 0x94C0A0, 0x9598A0,
-     0, 0, 0, 0, 0, 0},
+     0, 0, 0, 0, 0, 0, 0},
     {L"1.5.80.0", 0x9164B0, 0x9619B0, 0x9619F0, 0x961A20, 0x4FC0A0, 0x21EBF0, 0x1205FE0, 0x26C4080, 0x954A20, 0x962220,
-     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0, 0x1008A60},
+     0x11B2240, 0x11D4330, 0x8FA230, 0x21DD440, 0x10A54D0, 0x1008A60, 0x8983150},
 };
 
 std::wstring ExeVersion(const wchar_t* path) {
@@ -670,6 +692,7 @@ TEST(signatures_resolve_on_the_real_game_exe) {
             CHECK(rva(f.humanoidRtti) == k->humanoidRtti);
             CHECK(rva((void*)f.flinch) == k->flinch);  // jmp target of HitReactionComponent_sExportedFlinch
             CHECK(rva((void*)f.sayContextualSpeech) == k->say);  // jmp target of ..._sExportedSayContextualSpeech
+            CHECK(rva((void*)f.gameModuleSlot) == k->gameModule);  // global holding the GameModule
         }
     }
     FreeLibrary(h);

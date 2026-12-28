@@ -247,7 +247,13 @@ private:
         HandleSaveEvents(inGame);
 
         bool settled = decayGate_.Update(inGame, dt, cfg_.startDelaySeconds);
-        bool active = settled && (focused || !cfg_.decayOnlyWhenFocused) && !awaitingRespawn_;
+        // Pause menu, map, inventory: game time is frozen, so are the bars.
+        bool paused = access_->Paused().value_or(false);
+        if (paused != lastPaused_) {
+            Log(paused ? L"Game paused: bars frozen" : L"Game resumed");
+            lastPaused_ = paused;
+        }
+        bool active = settled && (focused || !cfg_.decayOnlyWhenFocused) && !awaitingRespawn_ && !paused;
         model_.Tick(dt, active);
         HandleSickness(dt, active);
 
@@ -260,12 +266,13 @@ private:
                                            SicknessDebuffs(sickness_.Value(), sickness_.Sick(), cfg_));
         // Applied by the backend against the live health and real elapsed time
         // (native mode applies them on the game thread, between our reads).
+        if (paused) debuffs.drainPerMinute = 0.0;  // no health drain while time is frozen
         access_->SetDebuffs(awaitingRespawn_ ? DebuffState{} : debuffs, cfg_.drainFloorFraction, maxHp);
         // Last block of either bar: Aloy's health slides quickly down to 1 HP and is held
         // there (the game's SetHealth(0) stops at 1); an empty hunger bar or a full sickness bar kills.
         bool lastHunger = !model_.IsEmpty() && model_.Value() < LastBlockSize(cfg_);
         bool lastSick = sickness_.Sick() && !sickness_.IsFull() && sickness_.Value() > 100.0 - LastBlockSize(cfg_);
-        if ((lastHunger || lastSick) && !awaitingRespawn_ && hp && *hp > 1.0)
+        if ((lastHunger || lastSick) && !awaitingRespawn_ && !paused && hp && *hp > 1.0)
             access_->LowerHealthTo(LastBlockHealth(*hp, maxHp, dt, cfg_.lastBlockSeconds));
         HandleDeath(hp, maxHp);
 
@@ -635,6 +642,7 @@ private:
     SicknessModel sickness_;
     LoadGate<SaveEvent> loadGate_;  // which full save read is a real load (see load_gate.h)
     bool lastInGame_ = false;
+    bool lastPaused_ = false;
     RationCrafter crafter_;
     std::vector<CraftOption> options_;   // what the craft key can make right now
     bool diedOfSickness_ = false;

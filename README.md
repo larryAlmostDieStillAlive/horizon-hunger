@@ -25,6 +25,8 @@ right machine part, or it kills her. Both bars are stored per save.
   pause between cramps). A cramp stands her up if she is crouching, so it
   breaks stealth, and Aloy groans with her own in-game pain line. Everything is
   in `[Cramps]`.
+- **Pausing stops everything:** in the pause menu, map or inventory (game time
+  frozen) the bars, the health drain and the cramps wait for you.
 
   | Recipe | Portions | Hunger | Per portion |
   |---|---|---|---|

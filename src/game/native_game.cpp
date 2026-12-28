@@ -136,6 +136,11 @@ const std::vector<TargetDef>& Targets() {
            "49 8B F9 4C 8B F1 48 85 D2",
            Pick::Unique, Start::AtHit}},
          {}},
+        // The global holding the GameModule: the game's own pause check (verified on 1.5.80.0)
+        // mov rax,[rip+GM]; add rcx,-20h; cmp dword [rax+20h],0; jle.
+        {"GameModule", &AnyShape, nullptr,
+         {{"48 8B 05 ? ? ? ? 48 83 C1 E0 83 78 20 00 7E", Pick::Unique, Start::RipTarget}},
+         {}},
         // Pain flinch (verified on 1.5.80.0): Flinch(entity, float), posted like SetStance.
         {"HitReactionComponent_sExportedFlinch", &AnyShape, nullptr,
          {{"48 85 C9 0F 84 ? ? ? ? 53 48 83 EC 60 C5 F8 29 74 24 50 48 8D 15 ? ? ? ? 48 8B D9 "
@@ -147,7 +152,7 @@ const std::vector<TargetDef>& Targets() {
 }
 enum TargetIndex {
     kGetLocalPlayer, kGetHealth, kGetMaxHealth, kSetHealth, kRemoveItem, kCreateJob, kSubmitJob, kJobQueue, kKill, kIsDead,
-    kSetStance, kIsCrouching, kSay, kFlinch
+    kSetStance, kIsCrouching, kSay, kGameModule, kFlinch
 };
 
 struct Image {
@@ -294,6 +299,7 @@ bool ResolveNativeFns(const uint8_t* imageBase, NativeFns* out, std::vector<std:
     f.isDead = reinterpret_cast<decltype(f.isDead)>(fn(kIsDead));
     f.flinch = reinterpret_cast<decltype(f.flinch)>(fn(kFlinch));
     f.sayContextualSpeech = reinterpret_cast<decltype(f.sayContextualSpeech)>(fn(kSay));
+    f.gameModuleSlot = fn(kGameModule);
     // IsCrouching: "add rcx,0A0h; lea rdx,[rip+HumanoidComponent RTTI]; call FindComponent" at +9.
     if (const uint8_t* ic = found[kIsCrouching]; ic && found[kSetStance] &&
         std::memcmp(ic + 0x10, "\x48\x8D\x15", 3) == 0 && ic[0x17] == 0xE8) {
@@ -718,6 +724,7 @@ void NativeGame::Submit() {
 }
 
 bool NativeGame::FlinchSupported() const { return channel_->fns.flinch != nullptr; }
+std::optional<bool> NativeGame::Paused() const { return GamePaused(channel_->fns.gameModuleSlot); }
 bool NativeGame::SpeechSupported() const { return channel_->fns.sayContextualSpeech != nullptr; }
 
 bool NativeGame::InGame() const { return Fresh() && snapshot_.playerPresent; }
@@ -784,6 +791,18 @@ const void* ScanRegion(const uint8_t* p, size_t size, const uint8_t id[16], cons
 }
 }  // namespace
 
+std::optional<bool> GamePaused(const void* slot) {
+    if (!slot) return std::nullopt;
+    __try {
+        auto* gm = *static_cast<const uint8_t* const*>(slot);
+        if (reinterpret_cast<uintptr_t>(gm) < 0x10000) return std::nullopt;
+        int count = *reinterpret_cast<const int*>(gm + 0x20);
+        float scale = *reinterpret_cast<const float*>(gm + 0x80);
+        return count > 0 && scale == 0.0f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return std::nullopt;
+    }
+}
 const void* FindGameResource(const uint8_t id[16], const uint8_t* image, size_t imageSize) {
     MEMORY_BASIC_INFORMATION mbi;
     for (const uint8_t* a = nullptr; VirtualQuery(a, &mbi, sizeof mbi) == sizeof mbi;

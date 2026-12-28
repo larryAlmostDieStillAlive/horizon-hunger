@@ -38,6 +38,8 @@ public:
     virtual bool FlinchSupported() const { return false; }
     virtual void RequestFlinch(float /*strength*/) {}
     virtual bool SpeechSupported() const { return false; }
+    // Whether game time is frozen (pause menu, map, inventory). nullopt = unknown.
+    virtual std::optional<bool> Paused() const { return std::nullopt; }
     virtual void RequestSpeech(const void* /*line*/) {}
 };
 
